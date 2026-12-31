@@ -13,13 +13,27 @@ import fidgetRoutes from './routes/fidget';
 import goalsRoutes from './routes/goals';
 import kvRoutes from './routes/kv';
 import onboardingRoutes from './routes/onboarding';
+import reviewRoutes from './routes/reviews';
 import path from 'path';
 
 migrateLedger.immediate();
 
 const app = express();
+const trustProxy =
+  process.env.TRUST_PROXY !== undefined
+    ? Number(process.env.TRUST_PROXY)
+    : process.env.NODE_ENV === 'production'
+      ? 1
+      : 0;
+if (Number.isFinite(trustProxy) && trustProxy > 0) {
+  app.set('trust proxy', trustProxy);
+}
+
 const PORT = Number(process.env.BREADBUDDY_PORT || process.env.PORT) || 4000;
-const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
+const CORS_ORIGINS = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
 // Helmet with explicit CSP configuration
 app.use(
@@ -28,7 +42,7 @@ app.use(
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         imgSrc: ["'self'", 'data:', 'blob:'],
         connectSrc: ["'self'"],
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
@@ -41,7 +55,7 @@ app.use(
   })
 );
 
-app.use(cors({ origin: CORS_ORIGIN, credentials: true }));
+app.use(cors({ origin: CORS_ORIGINS.length === 1 ? CORS_ORIGINS[0] : CORS_ORIGINS, credentials: true }));
 app.use(express.json({ limit: '6mb' }));
 
 // Global rate limiter — 120 requests per minute per IP across all /api routes.
@@ -83,6 +97,15 @@ app.get('/api/categories', (_req, res) => {
   res.json({ categories: EXPENSE_CATEGORIES });
 });
 
+// Stricter limiter for public review submissions
+const reviewLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 2,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many reviews sent recently. You can send up to 2 reviews per hour.' },
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/chat', chatRoutes);
@@ -90,6 +113,7 @@ app.use('/api/fidget', fidgetRoutes);
 app.use('/api/goals', goalsRoutes);
 app.use('/api/kv', kvRoutes);
 app.use('/api/onboarding', onboardingRoutes);
+app.use('/api/reviews', reviewLimiter, reviewRoutes);
 
 // Serve Vite SPA (client/dist) in production if running from server/dist
 if (process.env.NODE_ENV === 'production') {
@@ -112,7 +136,7 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 });
 
 if (require.main === module) {
-  const host = process.env.HOST || '127.0.0.1';
+  const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
   app.listen(PORT, host, () => {
     settleAll();
     setInterval(settleAll,60_000).unref();

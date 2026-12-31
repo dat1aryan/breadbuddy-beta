@@ -294,9 +294,9 @@ export function DailyWelcomeModal({
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3 }}
-            className="shrink-0 px-6 pt-6 pb-5 text-center space-y-2 border-b border-white/[0.06]"
+            className="shrink-0 px-12 sm:px-6 pt-6 pb-5 text-center space-y-2 border-b border-white/[0.06]"
           >
-            <h1 className="text-xl font-black text-white tracking-tight leading-snug">
+            <h1 className="text-lg sm:text-xl font-black text-white tracking-tight leading-snug">
               Welcome to BreadBuddy
             </h1>
             <h2 className="text-2xl sm:text-3xl font-black text-bb-lime tracking-tight leading-snug uppercase [text-shadow:2px_2px_0px_#000] mt-2.5 select-none break-words px-2">
@@ -389,9 +389,9 @@ export function DailyWelcomeModal({
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3 }}
-            className="shrink-0 px-6 pt-6 pb-5 text-center space-y-2 border-b border-white/[0.06]"
+            className="shrink-0 px-12 sm:px-6 pt-6 pb-5 text-center space-y-2 border-b border-white/[0.06]"
           >
-            <h1 className="text-xl font-black text-white tracking-tight leading-snug">
+            <h1 className="text-lg sm:text-xl font-black text-white tracking-tight leading-snug">
               {heroGreeting.replace(/[\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDC00-\uDFFF]/g, '').trim()}
             </h1>
             <h2 className="text-2xl sm:text-3xl font-black text-bb-lime tracking-tight leading-snug uppercase [text-shadow:2px_2px_0px_#000] mt-2.5 select-none break-words px-2">

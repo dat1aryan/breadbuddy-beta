@@ -28,7 +28,7 @@ export default function ForgotPassword() {
     try {
       const res = await api.forgotPassword(email);
       setStep('SENT');
-      toast.success(res.message || 'Check the local server terminal.');
+      toast.success(res.message || 'Recovery code requested.');
     } catch (err: any) {
       setError(err.message || 'Failed to request reset.');
     } finally {
@@ -93,8 +93,8 @@ export default function ForgotPassword() {
       {step === 'SENT' && (
         <div className="text-center py-4 space-y-4">
           <div className="text-4xl">📬</div>
-          <h2 className="text-xl font-black text-bb-text-primary">Local recovery</h2>
-          <p className="text-xs text-bb-text-muted">If the account exists, a code is available in the local server terminal for 15 minutes.</p>
+          <h2 className="text-xl font-black text-bb-text-primary">Account Recovery</h2>
+          <p className="text-xs text-bb-text-muted">If the account exists, enter your recovery code below within 15 minutes.</p>
           <Input label="Recovery code" value={token} onChange={e=>setToken(e.target.value.trim())} />
           <Button disabled={!token} onClick={() => setStep('RESET')} className="w-full">
             Continue

@@ -101,6 +101,17 @@ export function initSchema(): void {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    -- Public landing page reviews (also emailed via Gmail SMTP when configured)
+    CREATE TABLE IF NOT EXISTS reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL DEFAULT '',
+      rating INTEGER NOT NULL,
+      message TEXT NOT NULL,
+      emailed INTEGER NOT NULL DEFAULT 0,
+      ip_hash TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_expenses_user ON expenses(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_chat_user ON chat_messages(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_goals_user ON goals(user_id, created_at);
@@ -118,6 +129,7 @@ export function initSchema(): void {
   // Must be done BEFORE creating idx_expenses_user_month (SQLite cannot index a missing column).
   // SQLite ALTER TABLE ADD COLUMN requires a constant DEFAULT (no expressions allowed).
   safeAlter("ALTER TABLE expenses ADD COLUMN month TEXT NOT NULL DEFAULT '';");
+  safeAlter("ALTER TABLE reviews ADD COLUMN ip_hash TEXT NOT NULL DEFAULT '';");
 
   // Backfill month for all existing rows that don't have it populated
   db.exec(`
@@ -130,6 +142,7 @@ export function initSchema(): void {
   // directly instead of calling substr() on every row (which prevents index usage).
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_expenses_user_month ON expenses(user_id, month);
+    CREATE INDEX IF NOT EXISTS idx_reviews_ip_created ON reviews(ip_hash, created_at);
   `);
 }
 

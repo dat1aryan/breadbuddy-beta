@@ -50,7 +50,7 @@ export function Modal({
   const modalJSX = (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2.5 sm:p-4">
 
           {/* ── Backdrop ── no blur, flat dark scrim ───────────────────── */}
           <motion.div
@@ -66,6 +66,8 @@ export function Modal({
           {/* ── Modal panel ──────────────────────────────────────────────── */}
           <motion.div
             key="bb-modal-panel"
+            role="dialog"
+            aria-modal="true"
             variants={bbModalContentVariants}
             initial="initial"
             animate="animate"
@@ -87,6 +89,7 @@ export function Modal({
               // Raw layout — consumer owns structure; we only inject the close button
               <>
                 <button
+                  type="button"
                   onClick={onClose}
                   aria-label="Close"
                   className={[
@@ -97,7 +100,7 @@ export function Modal({
                     'border border-white/10 rounded-lg',
                     'text-bb-text-muted',
                     'hover:bg-bb-coral/20 hover:text-bb-coral hover:border-bb-coral/40',
-                    'transition-colors duration-150 outline-none',
+                    'transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-bb-lime',
                   ].join(' ')}
                 >
                   <X size={13} />
@@ -116,6 +119,7 @@ export function Modal({
                     <div />
                   )}
                   <button
+                    type="button"
                     onClick={onClose}
                     aria-label="Close"
                     className={[
@@ -125,7 +129,7 @@ export function Modal({
                       'border border-white/10 rounded-lg',
                       'text-bb-text-muted',
                       'hover:bg-bb-coral/20 hover:text-bb-coral hover:border-bb-coral/40',
-                      'transition-colors duration-150 outline-none',
+                      'transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-bb-lime',
                     ].join(' ')}
                   >
                     <X size={13} />

@@ -77,7 +77,7 @@ export function SpendingBreakdown({ userId, currency }: { userId: number; curren
 
       {(total > 0 || previous > 0) && (
         <div className="mt-2">
-          <div className="h-24 min-w-0 sm:h-28">
+          <div className="h-24 min-w-0 overflow-hidden sm:h-28">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart key={period} data={timeline} margin={{ top: 6, right: 14, bottom: 0, left: 14 }} accessibilityLayer>
                 <defs>

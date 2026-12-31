@@ -58,10 +58,10 @@ export default function Login({ onAuth }: LoginProps) {
   };
 
   return (
-    <Card accent="lime" className="p-8" glassy>
+    <Card accent="lime" className="p-5 sm:p-8" glassy>
       <div className="text-center mb-6 space-y-2.5">
-        <h2 className="text-3xl font-black tracking-tight leading-tight uppercase select-none">
-          <span className="text-bb-violet mr-2.5">Welcome</span><span className="text-bb-lime">Back</span>
+        <h2 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight uppercase select-none">
+          <span className="text-bb-violet mr-2 sm:mr-2.5">Welcome</span><span className="text-bb-lime">Back</span>
         </h2>
         <p className="text-[10px] text-bb-text-muted font-mono uppercase tracking-wider">
           Let's get your finances under control

@@ -308,7 +308,7 @@ export default function Onboarding() {
 
   return (
     <div className="min-h-screen w-full flex flex-col justify-center items-center py-10 px-4 select-none">
-      <Card accent="violet" className="w-full max-w-xl p-8 flex flex-col justify-between min-h-[540px]">
+      <Card accent="violet" className="w-full max-w-xl p-5 sm:p-8 flex flex-col justify-between min-h-[540px]">
         {/* Step progress dots (13 steps: 0 through 12) */}
         <div className="flex items-center gap-1 mb-6">
           {Array.from({ length: 13 }).map((_, i) => (
@@ -373,13 +373,13 @@ export default function Onboarding() {
                     <label className="text-[10px] font-bold uppercase tracking-wider text-bb-text-muted font-mono">
                       Avatar Preview: <span className="text-lg ml-1">{avatar}</span>
                     </label>
-                    <div className="grid grid-cols-6 gap-2">
+                    <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
                       {AVATARS.map((av) => (
                         <button
                           key={av}
                           type="button"
                           onClick={() => setAvatar(av)}
-                          className={`text-2xl p-2 rounded-bb-xs border-2 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bb-violet cursor-pointer ${
+                          className={`flex items-center justify-center text-xl sm:text-2xl p-2 rounded-bb-xs border-2 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bb-violet cursor-pointer ${
                             avatar === av
                               ? 'border-bb-violet bg-bb-violet text-bb-violet-fg scale-105'
                               : 'border-bb-border bg-bb-surface text-bb-text-primary hover:border-bb-violet'
@@ -891,51 +891,51 @@ export default function Onboarding() {
                 </div>
 
                 <div className="p-4 rounded-bb-sm bg-bb-surface border-2 border-bb-border space-y-2.5 text-xs leading-normal select-none max-h-[300px] overflow-y-auto">
-                  <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                    <span className="text-bb-text-muted font-mono">Companion Name</span>
-                    <span className="font-bold text-bb-text-primary">{preferredName} {avatar}</span>
+                  <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                    <span className="text-bb-text-muted font-mono shrink-0">Companion Name</span>
+                    <span className="font-bold text-bb-text-primary text-right truncate">{preferredName} {avatar}</span>
                   </div>
-                  <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                    <span className="text-bb-text-muted font-mono">Country</span>
-                    <span className="font-bold text-bb-text-primary">{country}</span>
+                  <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                    <span className="text-bb-text-muted font-mono shrink-0">Country</span>
+                    <span className="font-bold text-bb-text-primary text-right truncate">{country}</span>
                   </div>
-                  <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                    <span className="text-bb-text-muted font-mono">Birthday</span>
-                    <span className="font-bold text-bb-text-primary">{birthday}</span>
+                  <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                    <span className="text-bb-text-muted font-mono shrink-0">Birthday</span>
+                    <span className="font-bold text-bb-text-primary text-right">{birthday}</span>
                   </div>
-                  <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                    <span className="text-bb-text-muted font-mono">College / School</span>
-                    <span className="font-bold text-bb-text-primary truncate max-w-[180px]">{college}</span>
+                  <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                    <span className="text-bb-text-muted font-mono shrink-0">College / School</span>
+                    <span className="font-bold text-bb-text-primary text-right truncate max-w-[180px]">{college}</span>
                   </div>
                   {shortBio && (
-                    <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                      <span className="text-bb-text-muted font-mono">Short Bio</span>
-                      <span className="font-bold text-bb-text-primary truncate max-w-[180px]">{shortBio}</span>
+                    <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                      <span className="text-bb-text-muted font-mono shrink-0">Short Bio</span>
+                      <span className="font-bold text-bb-text-primary text-right truncate max-w-[180px]">{shortBio}</span>
                     </div>
                   )}
-                  <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                    <span className="text-bb-text-muted font-mono">Currency</span>
-                    <span className="font-bold text-bb-text-primary font-mono">{selectedCurrency}</span>
+                  <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                    <span className="text-bb-text-muted font-mono shrink-0">Currency</span>
+                    <span className="font-bold text-bb-text-primary font-mono text-right">{selectedCurrency}</span>
                   </div>
-                  <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                    <span className="text-bb-text-muted font-mono">Monthly Allowance</span>
-                    <span className="font-bold text-bb-text-primary font-mono">{selectedCurrency}{Number(monthlyIncome).toLocaleString()}</span>
+                  <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                    <span className="text-bb-text-muted font-mono shrink-0">Monthly Allowance</span>
+                    <span className="font-bold text-bb-text-primary font-mono text-right">{selectedCurrency}{Number(monthlyIncome).toLocaleString()}</span>
                   </div>
-                  <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                    <span className="text-bb-text-muted font-mono">Primary Goal</span>
-                    <span className="font-bold text-bb-text-primary capitalize">{primaryGoal === 'custom' ? customGoalName : primaryGoal}</span>
+                  <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                    <span className="text-bb-text-muted font-mono shrink-0">Primary Goal</span>
+                    <span className="font-bold text-bb-text-primary capitalize text-right truncate">{primaryGoal === 'custom' ? customGoalName : primaryGoal}</span>
                   </div>
-                  <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                    <span className="text-bb-text-muted font-mono">Saving Target</span>
-                    <span className="font-bold text-bb-text-primary font-mono">{formatCurrency(Number(targetAmount) || 0, selectedCurrency, false)}</span>
+                  <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                    <span className="text-bb-text-muted font-mono shrink-0">Saving Target</span>
+                    <span className="font-bold text-bb-text-primary font-mono text-right">{formatCurrency(Number(targetAmount) || 0, selectedCurrency, false)}</span>
                   </div>
-                  <div className="flex justify-between border-b-2 border-bb-border pb-1.5">
-                    <span className="text-bb-text-muted font-mono">Payment Channels</span>
+                  <div className="flex justify-between gap-3 border-b-2 border-bb-border pb-1.5">
+                    <span className="text-bb-text-muted font-mono shrink-0">Payment Channels</span>
                     <span className="font-bold text-bb-text-primary text-right max-w-[180px] truncate">{preferredPayments.join(', ')}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-bb-text-muted font-mono">AI Personality</span>
-                    <span className="font-bold text-bb-text-primary capitalize">{aiPersonality}</span>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-bb-text-muted font-mono shrink-0">AI Personality</span>
+                    <span className="font-bold text-bb-text-primary capitalize text-right">{aiPersonality}</span>
                   </div>
                 </div>
 

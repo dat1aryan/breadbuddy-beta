@@ -225,7 +225,7 @@ export function CelebrationProvider({ children }: CelebrationProviderProps) {
   const toastPortal = portalRoot
     ? createPortal(
         <div
-          className="fixed top-5 right-5 z-[10000] flex flex-col gap-3 items-end"
+          className="fixed top-5 right-5 z-[9000] flex flex-col gap-3 items-end max-w-[calc(100vw-2.5rem)]"
           aria-label="Celebration notifications"
           role="region"
         >

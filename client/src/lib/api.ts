@@ -13,15 +13,37 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
   const res = await fetch(url, { ...options, headers });
-  const data = await res.json();
+  const text = await res.text();
+  let data: Record<string, unknown> | null = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  const errorMessage =
+    data && typeof data.error === 'string' ? data.error : null;
+
   if (res.status === 401 && token && token === getToken()) {
     clearAuth();
     window.location.href = '/';
-    throw new Error(data.error || 'Session expired. Please sign in again.');
+    throw new Error(errorMessage || 'Session expired. Please sign in again.');
   }
   if (token && token !== getToken()) throw new Error('Account changed.');
   if (!res.ok) {
-    throw Object.assign(new Error(data.error || `Request failed: ${res.status}`), {status:res.status});
+    throw Object.assign(
+      new Error(
+        errorMessage ||
+          (res.status >= 500
+            ? 'Unable to reach BreadBuddy server. Please make sure the backend is running.'
+            : `Request failed: ${res.status}`)
+      ),
+      { status: res.status }
+    );
+  }
+  if (data === null) {
+    throw new Error('Unexpected empty response from server.');
   }
   return data as T;
 }
@@ -89,4 +111,10 @@ export const api = {
   getUniversities: (country: string, q: string, signal: AbortSignal) =>
     request<{name:string}[]>(`/onboarding/universities?${new URLSearchParams({country,q})}`, {signal}),
   getCountries: () => request<{data:{country:string}[]}>('/onboarding/countries'),
+
+  submitReview: (body: { name?: string; rating: number; message: string; website?: string }) =>
+    request<{ ok: boolean; emailed: boolean; message: string }>('/reviews', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };

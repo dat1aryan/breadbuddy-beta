@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, Variants } from 'framer-motion';
 import { X } from 'lucide-react';
 
@@ -25,6 +26,16 @@ export function Drawer({ isOpen, onClose, title, children, className = '' }: Dra
     document.body.style.overflow = isOpen ? 'hidden' : '';
     return () => { document.body.style.overflow = ''; };
   }, [isOpen]);
+
+  // Escape key closes drawer
+  useEffect(() => {
+    if (!isOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   // Desktop: slides in from the right
   const desktopBackdrop: Variants = {
@@ -53,10 +64,13 @@ export function Drawer({ isOpen, onClose, title, children, className = '' }: Dra
   const activeBackdrop = isMobile ? mobileBackdrop : desktopBackdrop;
   const activeSheet    = isMobile ? mobileSheet    : desktopSheet;
 
-  return (
+  const drawerRoot = typeof document !== 'undefined' ? document.body : null;
+  if (!drawerRoot) return null;
+
+  const drawerJSX = (
     <AnimatePresence>
       {isOpen && (
-        <div className={`fixed inset-0 z-50 flex justify-end ${isMobile ? 'items-end' : ''}`}>
+        <div className={`fixed inset-0 z-[9500] flex justify-end ${isMobile ? 'items-end' : ''}`}>
 
           {/* ── Backdrop — flat dark scrim, no blur ──────────────────── */}
           <motion.div
@@ -70,6 +84,8 @@ export function Drawer({ isOpen, onClose, title, children, className = '' }: Dra
 
           {/* ── Drawer Panel ─────────────────────────────────────────── */}
           <motion.div
+            role="dialog"
+            aria-modal="true"
             variants={activeSheet}
             initial="initial"
             animate="animate"
@@ -90,6 +106,7 @@ export function Drawer({ isOpen, onClose, title, children, className = '' }: Dra
                 {title || ''}
               </h3>
               <button
+                type="button"
                 onClick={onClose}
                 aria-label="Close"
                 className={[
@@ -97,7 +114,7 @@ export function Drawer({ isOpen, onClose, title, children, className = '' }: Dra
                   'bg-white/5 border border-white/10 rounded-lg',
                   'text-bb-text-muted',
                   'hover:bg-bb-coral/20 hover:text-bb-coral hover:border-bb-coral/40',
-                  'transition-colors duration-150 outline-none',
+                  'transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-bb-lime',
                 ].join(' ')}
               >
                 <X size={13} />
@@ -105,7 +122,7 @@ export function Drawer({ isOpen, onClose, title, children, className = '' }: Dra
             </div>
 
             {/* ── Scrollable Body ─────────────────────────────────────── */}
-            <div className="flex-1 overflow-y-auto p-5">
+            <div className="flex-1 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
               {children}
             </div>
           </motion.div>
@@ -113,4 +130,6 @@ export function Drawer({ isOpen, onClose, title, children, className = '' }: Dra
       )}
     </AnimatePresence>
   );
+
+  return createPortal(drawerJSX, drawerRoot);
 }

@@ -1261,9 +1261,9 @@ export function DoodleStudio() {
   const studioUI = (
     <div
       ref={fullscreenRef}
-      className="flex flex-col gap-3 select-none bg-[#0D0B14]"
+      className="flex flex-col gap-2 sm:gap-3 select-none bg-[#0D0B14] overflow-hidden max-w-full"
       style={{
-        width: "100vw",
+        width: "100%",
         height: "100dvh",
         position: "fixed",
         inset: 0,
@@ -1383,8 +1383,29 @@ export function DoodleStudio() {
       )}
 
       {/* ── Top Toolbar ── */}
-      <div className="flex items-center gap-2 flex-wrap bg-bb-surface border-2 border-bb-border rounded-bb-sm px-3 py-2">
-        <div className="flex gap-1">
+      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap bg-bb-surface border-2 border-bb-border rounded-bb-sm px-2 sm:px-3 py-1.5 sm:py-2 shrink-0">
+        {/* Mobile-always-visible header row with quick Undo/Redo + Exit */}
+        <div className="flex sm:hidden items-center justify-between w-full pb-1.5 mb-0.5 border-b border-bb-border/60">
+          <div className="flex items-center gap-1">
+            <button onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)"
+              className="flex items-center justify-center w-7 h-7 rounded-bb-xs border-2 border-bb-border bg-bb-bg hover:border-bb-violet hover:text-bb-violet transition-colors disabled:opacity-30 disabled:cursor-not-allowed text-bb-text-muted">
+              <RotateCcw size={12}/>
+            </button>
+            <button onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)"
+              className="flex items-center justify-center w-7 h-7 rounded-bb-xs border-2 border-bb-border bg-bb-bg hover:border-bb-violet hover:text-bb-violet transition-colors disabled:opacity-30 disabled:cursor-not-allowed text-bb-text-muted">
+              <RotateCw size={12}/>
+            </button>
+            <span className="ml-1.5 text-[10px] font-mono font-black uppercase tracking-wider text-bb-text-secondary">
+              Doodle Studio
+            </span>
+          </div>
+          <button onClick={() => setModalType("exit")} title="Exit studio (Esc)"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-bb-xs border-2 border-black bg-[#DC2626] text-white text-[10px] font-black uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer shrink-0">
+            <X size={12}/> Exit
+          </button>
+        </div>
+
+        <div className="hidden sm:flex gap-1">
           <button onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)"
             className="flex items-center justify-center w-8 h-8 rounded-bb-xs border-2 border-bb-border bg-bb-bg hover:border-bb-violet hover:text-bb-violet transition-colors disabled:opacity-30 disabled:cursor-not-allowed text-bb-text-muted">
             <RotateCcw size={13}/>
@@ -1394,7 +1415,7 @@ export function DoodleStudio() {
             <RotateCw size={13}/>
           </button>
         </div>
-        <div className="w-px h-6 bg-bb-border"/>
+        <div className="hidden sm:block w-px h-6 bg-bb-border"/>
         <button onClick={() => selectTool(activeTool === "eraser" ? "brush" : "eraser", activeTool === "eraser" ? "pen" : "eraser")} title="Eraser"
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-bb-xs border-2 text-[11px] font-bold uppercase tracking-wide font-mono transition-all ${
             isEraser ? "bg-bb-coral text-bb-coral-fg border-black shadow-[2px_2px_0px_#000]"
@@ -1449,62 +1470,62 @@ export function DoodleStudio() {
         <div className="w-px h-6 bg-bb-border"/>
 
         {/* Color Palette */}
-        <div className="grid grid-cols-10 gap-2 items-center">
+        <div className="grid grid-cols-10 gap-1 sm:gap-2 items-center">
           {ROW_1.map(c => (
             <button key={c} title={c} onClick={() => pickColor(c)}
-              className={`w-6 h-6 rounded-bb-xs border-2 transition-all ${color.toLowerCase()===c.toLowerCase() ? "border-white scale-110 shadow-md ring-2 ring-white z-10" : "border-black/60 hover:scale-105"}`}
+              className={`w-5 h-5 sm:w-6 sm:h-6 rounded-bb-xs border-2 transition-all ${color.toLowerCase()===c.toLowerCase() ? "border-white scale-110 shadow-md ring-2 ring-white z-10" : "border-black/60 hover:scale-105"}`}
               style={{ backgroundColor: c }}/>
           ))}
           {ROW_2.map(c => (
             <button key={c} title={c} onClick={() => pickColor(c)}
-              className={`w-6 h-6 rounded-bb-xs border-2 transition-all ${color.toLowerCase()===c.toLowerCase() ? "border-white scale-110 shadow-md ring-2 ring-white z-10" : "border-black/60 hover:scale-105"}`}
+              className={`w-5 h-5 sm:w-6 sm:h-6 rounded-bb-xs border-2 transition-all ${color.toLowerCase()===c.toLowerCase() ? "border-white scale-110 shadow-md ring-2 ring-white z-10" : "border-black/60 hover:scale-105"}`}
               style={{ backgroundColor: c }}/>
           ))}
           {Array.from({ length: 10 }).map((_, idx) => {
             const cc = customColors[idx];
             return cc ? (
               <button key={`c-${idx}`} title={cc} onClick={() => pickColor(cc)}
-                className={`w-6 h-6 rounded-bb-xs border-2 transition-all ${color.toLowerCase()===cc.toLowerCase() ? "border-white scale-110 shadow-md ring-2 ring-white z-10" : "border-black/60 hover:scale-105"}`}
+                className={`w-5 h-5 sm:w-6 sm:h-6 rounded-bb-xs border-2 transition-all ${color.toLowerCase()===cc.toLowerCase() ? "border-white scale-110 shadow-md ring-2 ring-white z-10" : "border-black/60 hover:scale-105"}`}
                 style={{ backgroundColor: cc }}/>
             ) : (
-              <div key={`e-${idx}`} className="w-6 h-6 rounded-bb-xs border-2 border-bb-border/40 bg-bb-surface/30"/>
+              <div key={`e-${idx}`} className="w-5 h-5 sm:w-6 sm:h-6 rounded-bb-xs border-2 border-bb-border/40 bg-bb-surface/30"/>
             );
           })}
         </div>
-        <div className="flex-1"/>
-        <div className="flex items-center gap-2 flex-nowrap shrink-0">
+        <div className="hidden sm:block flex-1"/>
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap w-full sm:w-auto justify-between sm:justify-end">
           {/* Group of 4 Action Buttons shifted left */}
-          <div className="flex items-center gap-1.5 mr-1 sm:mr-3">
+          <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap sm:mr-3">
             {/* 1. NEW Button (Green) */}
             <button onClick={() => setModalType("new")} title="Create New Canvas"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-bb-xs border-2 border-black bg-[#B6FF00] text-black text-[11px] font-black uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer">
-              <FilePlus size={13}/> New
+              className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-bb-xs border-2 border-black bg-[#B6FF00] text-black text-[10px] sm:text-[11px] font-black uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer">
+              <FilePlus size={12}/> New
             </button>
 
             {/* 2. SAVE DRAFT Button (Local Save without downloading) */}
             <button onClick={saveLocalDraft} title="Save changes locally (without downloading)"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-bb-xs border-2 border-black bg-[#885CF6] text-white text-[11px] font-bold uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer">
+              className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-bb-xs border-2 border-black bg-[#885CF6] text-white text-[10px] sm:text-[11px] font-bold uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer">
               <Save size={12}/> Save
             </button>
 
             {/* 3. EXPORT / DOWNLOAD Button (Choose path & export PNG) */}
             <button onClick={e => void exportDrawing(e.shiftKey)} title="Download PNG (Shift-click to choose location)"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-bb-xs border-2 border-black bg-[#10B981] text-white text-[11px] font-bold uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer">
+              className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-bb-xs border-2 border-black bg-[#10B981] text-white text-[10px] sm:text-[11px] font-bold uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer">
               <FolderDown size={12}/> Export
             </button>
 
             {/* 4. CLEAR Button (Triggers precautionary clear confirmation modal) */}
             <button onClick={() => setModalType("clear")} title="Clear all drawings"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-bb-xs border-2 border-black bg-[#EF4444] text-white text-[11px] font-bold uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer">
+              className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-bb-xs border-2 border-black bg-[#EF4444] text-white text-[10px] sm:text-[11px] font-bold uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer">
               <Trash2 size={12}/> Clear
             </button>
           </div>
 
-          <div className="w-px h-6 bg-bb-border mx-1"/>
+          <div className="hidden sm:block w-px h-6 bg-bb-border mx-1"/>
 
-          {/* 5. EXIT Button (Big & prominent with distinct space on right) */}
+          {/* 5. EXIT Button (Desktop — mobile Exit sits pinned in the top toolbar header row above) */}
           <button onClick={() => setModalType("exit")} title="Exit studio (Esc)"
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-bb-xs border-2 border-black bg-[#DC2626] text-white text-[11px] font-black uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer shrink-0 ml-1">
+            className="hidden sm:flex items-center gap-1 px-3.5 py-1.5 rounded-bb-xs border-2 border-black bg-[#DC2626] text-white text-[11px] font-black uppercase tracking-wide font-mono shadow-[2px_2px_0px_#000] hover:brightness-110 transition-all active:shadow-none active:translate-x-[2px] active:translate-y-[2px] cursor-pointer shrink-0 ml-1">
             <X size={13}/> Exit
           </button>
         </div>
@@ -1514,7 +1535,7 @@ export function DoodleStudio() {
       <div className="flex gap-3 flex-1 min-h-0">
 
         {/* Brush sidebar */}
-        <div className="flex flex-col justify-between bg-bb-surface border-2 border-bb-border rounded-bb-sm p-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0 w-[84px] divide-y divide-bb-border/30">
+        <div className="flex flex-col justify-between bg-bb-surface border-2 border-bb-border rounded-bb-sm p-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0 w-[60px] sm:w-[84px] divide-y divide-bb-border/30">
           {BRUSHES.map(b => {
             const isActive = activeTool === "brush" && brush === b.id;
             const Icon = b.icon;
@@ -1543,7 +1564,7 @@ export function DoodleStudio() {
           className={`flex-1 rounded-bb-sm border-2 border-bb-border overflow-auto bg-[#1A1724] relative custom-doodle-viewport select-none ${isPanning ? "cursor-grabbing" : ""}`}
         >
           {/* Centering Wrapper (keeps canvas in middle of screen by default with padding for resize handles) */}
-          <div className="min-w-full min-h-full flex items-center justify-center p-8 md:p-12">
+          <div className="min-w-full min-h-full flex items-center justify-center p-3 sm:p-8 md:p-12">
             
             {/* Scaled Canvas Wrapper */}
             <div
@@ -1808,10 +1829,10 @@ export function DoodleStudio() {
       </div>
 
       {/* ── Studio Footer / Status Bar (Neon Green & Electric Purple Theme) ── */}
-      <div className="flex items-center justify-between px-3 py-1.5 rounded-bb-xs border-2 border-black bg-[#1E192D] text-white shadow-[2px_2px_0px_#000] shrink-0 font-mono text-xs select-none">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2 sm:px-3 py-1.5 rounded-bb-xs border-2 border-black bg-[#1E192D] text-white shadow-[2px_2px_0px_#000] shrink-0 font-mono text-xs select-none">
         
         {/* Bottom Left: Dynamic MS Paint Status Indicators (Neon Green & Purple Theme) */}
-        <div className="flex items-center gap-3 bg-[#15121E] border-2 border-[#A855F7] px-3 py-1 rounded-bb-xs text-[11px] font-semibold text-white shadow-[0_0_10px_rgba(168,85,247,0.35)]">
+        <div className="hidden sm:flex items-center gap-3 bg-[#15121E] border-2 border-[#A855F7] px-3 py-1 rounded-bb-xs text-[11px] font-semibold text-white shadow-[0_0_10px_rgba(168,85,247,0.35)]">
           {/* 1. Dynamic Cursor Coordinates */}
           <div className="flex items-center gap-1.5 min-w-[90px]" title="Cursor Position">
             <MousePointer size={12} className="text-[#C084FC]"/>
@@ -1841,7 +1862,7 @@ export function DoodleStudio() {
         </div>
 
         {/* Bottom Right: Zoom Control Slider (Black Container with Borderless Controls) */}
-        <div className="flex items-center gap-2 bg-[#0C0A10] border-2 border-[#FF3B30] px-3 py-1 rounded-bb-xs shadow-[0_0_12px_rgba(255,59,48,0.5)] text-white">
+        <div className="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto justify-between sm:justify-start bg-[#0C0A10] border-2 border-[#FF3B30] px-2 sm:px-3 py-1 rounded-bb-xs shadow-[0_0_12px_rgba(255,59,48,0.5)] text-white">
           {/* Zoom Out Button (Borderless) */}
           <button
             type="button"
@@ -1861,7 +1882,7 @@ export function DoodleStudio() {
             step={5}
             value={Math.round(zoom * 100)}
             onChange={e => setZoom(+(+e.target.value / 100).toFixed(2))}
-            className="w-24 md:w-32 h-2 accent-[#FF3B30] bg-[#2A2436] border border-white/20 rounded cursor-pointer"
+            className="w-20 sm:w-24 md:w-32 h-2 accent-[#FF3B30] bg-[#2A2436] border border-white/20 rounded cursor-pointer"
             title="Zoom Level"
           />
 

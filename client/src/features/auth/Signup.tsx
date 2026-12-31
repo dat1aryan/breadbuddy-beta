@@ -104,10 +104,10 @@ export default function Signup({ onAuth }: SignupProps) {
   };
 
   return (
-    <Card accent="lime" className="p-8" glassy>
+    <Card accent="lime" className="p-5 sm:p-8" glassy>
       <div className="text-center mb-6 space-y-2.5">
-        <h2 className="text-3xl font-black tracking-tight leading-tight uppercase select-none">
-          <span className="text-bb-lime mr-2.5">Create</span><span className="text-bb-violet">Account</span>
+        <h2 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight uppercase select-none">
+          <span className="text-bb-lime mr-2 sm:mr-2.5">Create</span><span className="text-bb-violet">Account</span>
         </h2>
         <p className="text-[10px] text-bb-text-muted font-mono uppercase tracking-wider">
           Ready to save for something awesome?

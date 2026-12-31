@@ -1,14 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import landingPageSs from '../../assets/images/landingpage_ss.png';
+import landingPageSs from '../../assets/images/landingpage_ss.jpg';
 import { 
-  TrendingUp, 
-  Sparkles, 
-  Target, 
-  Gamepad2, 
-  Flame, 
-  ShieldCheck, 
   ArrowRight, 
   ChevronDown, 
   Star, 
@@ -16,71 +10,13 @@ import {
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
+import { GlowingShadow } from '../../components/ui/GlowingShadow';
+import { FeaturesBentoSection } from './FeaturesBentoSection';
+import { ReviewSection } from './ReviewSection';
 
-
-interface FeatureCardProps {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-  badge?: string;
-}
-
-function FeatureCard({ icon, title, description, badge }: FeatureCardProps) {
-  return (
-    <div className="p-6 bg-bb-surface border-2 border-bb-border rounded-bb-sm shadow-[4px_4px_0px_#000] flex flex-col gap-3 hover:-translate-y-0.5 hover:shadow-[6px_6px_0px_#000] transition-all">
-      <div className="text-bb-lime flex items-center justify-start text-xl">
-        {icon}
-      </div>
-      <div>
-        <div className="flex items-center gap-2 mb-1">
-          <h3 className="text-sm font-black text-bb-text-primary">{title}</h3>
-          {badge && (
-            <span className="text-[9px] font-mono px-1.5 py-0.5 bg-bb-lime text-bb-lime-fg border border-black font-bold uppercase">
-              {badge}
-            </span>
-          )}
-        </div>
-        <p className="text-xs text-bb-text-secondary leading-relaxed">{description}</p>
-      </div>
-    </div>
-  );
-}
 
 export default function LandingPage() {
   const [activeFaq, setActiveFaq] = useState<number | null>(null);
-
-  const features: FeatureCardProps[] = [
-    {
-      icon: <TrendingUp size={20} />,
-      title: 'Allowance & Safe-to-Spend',
-      description: 'Log expenses in seconds. Live daily safe-to-spend allowance recalculates dynamically as you budget.',
-    },
-    {
-      icon: <Sparkles size={20} />,
-      title: 'AI Bro (4 Vibes)',
-      description: 'Pick Bestie, Coach, Pro, or Calm. Get roasted for wild spending or toasted for clutch savings.',
-    },
-    {
-      icon: <Target size={20} />,
-      title: 'Saving Goals & Glow',
-      description: 'Fund concerts, trips, or tech step by step with appreciation animations, glow effects, and safety prompts.',
-    },
-    {
-      icon: <Gamepad2 size={20} />,
-      title: 'Chill Zone Arcade',
-      description: 'Budget stress? Play Flappy Bread, sketch in Doodle Studio, or catch chill beats between study sessions.',
-    },
-    {
-      icon: <Flame size={20} />,
-      title: 'Gamified XP & Streaks',
-      description: 'Build daily streaks, rack up XP on every smart save, level up your dough rank, and unlock achievement badges.',
-    },
-    {
-      icon: <ShieldCheck size={20} />,
-      title: 'Aesthetic Excel & Offline',
-      description: 'Download beautiful neon-styled spreadsheets with one click. Your account syncs with your BreadBuddy server.',
-    }
-  ];
 
   const testimonials = [
     {
@@ -92,7 +28,7 @@ export default function LandingPage() {
     {
       name: 'Sneha, 21',
       role: 'Senior',
-      text: 'Actually fun to use. Managed to save enough for my Goa trip using the Goal funding feature!',
+      text: 'Actually fun to budget here, and the Chill Zone Arcade is my go-to break between classes. xoxo',
       avatar: '💅'
     },
     {
@@ -118,7 +54,7 @@ export default function LandingPage() {
     },
     {
       q: 'Are my financial details safe?',
-      a: 'Your records are cached in this browser and synced to your BreadBuddy server. Use a private browser profile on shared computers. We never ask for your bank credentials.'
+      a: 'Yes! Your budget records are securely tied to your BreadBuddy account, and we never ask for your bank credentials.'
     }
   ];
 
@@ -126,19 +62,19 @@ export default function LandingPage() {
     <div className="min-h-screen bg-warm-dark text-white overflow-x-hidden selection:bg-lavender/30 select-none">
       {/* Navbar */}
       <header className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/5 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">🍞</span>
-            <span className="text-xl font-black tracking-tight gradient-text">BreadBuddy</span>
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            <span className="text-lg sm:text-2xl">🍞</span>
+            <span className="text-[15px] sm:text-xl font-black tracking-tight gradient-text">BreadBuddy</span>
           </div>
-          <nav className="flex items-center gap-6">
+          <nav className="flex items-center gap-1.5 sm:gap-6 shrink-0">
             <Link to="/login">
-              <Button size="sm" variant="secondary">
+              <Button size="sm" variant="secondary" className="whitespace-nowrap !px-2 sm:!px-3.5 !py-1.5 sm:!py-2 !text-[10px] sm:!text-[11px] !border-2 sm:!border-3">
                 sign in
               </Button>
             </Link>
             <Link to="/signup">
-              <Button size="sm">
+              <Button size="sm" className="whitespace-nowrap !px-2 sm:!px-3.5 !py-1.5 sm:!py-2 !text-[10px] sm:!text-[11px] !border-2 sm:!border-3">
                 get started
               </Button>
             </Link>
@@ -152,21 +88,11 @@ export default function LandingPage() {
         <div className="absolute top-[15%] right-[20%] w-80 h-80 bg-iridescent-pink/10 rounded-full blur-3xl animate-pulse-slow pointer-events-none" />
         
         <div className="max-w-3xl mx-auto space-y-6">
-          <motion.div 
-            initial={{ opacity: 0, y: 15 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.03] border border-white/5 text-xs text-lavender font-semibold"
-          >
-            <Sparkles size={12} className="animate-pulse" />
-            <span>your money's new bestie</span>
-          </motion.div>
-
           <motion.h1 
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.1 }}
-            className="text-4xl sm:text-6xl font-black tracking-tight leading-[1.1] font-sans"
+            className="text-4xl sm:text-6xl font-black tracking-tight leading-[1.24] font-sans"
           >
             Stop spending like you're <br className="hidden sm:inline" />
             <span className="gradient-text">doing side quests.</span>
@@ -207,41 +133,18 @@ export default function LandingPage() {
           transition={{ duration: 0.7, delay: 0.4 }}
           className="w-full max-w-5xl mt-16 md:mt-24 px-4 md:px-0"
         >
-          <div className="relative rounded-2xl border border-white/10 p-2 bg-warm-dark/50 shadow-2xl backdrop-blur-md">
-            <div className="absolute inset-0 bg-gradient-to-tr from-lavender/5 via-transparent to-iridescent-pink/5 rounded-2xl pointer-events-none" />
-            <div className="glass-card p-2 rounded-xl border border-white/10 overflow-hidden shadow-2xl relative z-10">
-              <img 
-                src={landingPageSs || "/images/landingpage_ss.png"} 
-                alt="BreadBuddy App Dashboard Preview" 
-                className="w-full h-auto rounded-lg object-cover shadow-lg border border-white/5" 
-              />
-            </div>
-          </div>
+          <GlowingShadow>
+            <img
+              src={landingPageSs}
+              alt="BreadBuddy App Dashboard Preview"
+              className="w-full h-auto rounded-xl object-cover block border border-white/5"
+            />
+          </GlowingShadow>
         </motion.div>
       </section>
 
       {/* Why Section */}
-      <section className="py-20 md:py-28 px-6 max-w-7xl mx-auto border-t border-white/5">
-        <div className="text-center max-w-xl mx-auto mb-16 space-y-4">
-          <h2 className="text-xs font-mono uppercase tracking-wider text-lavender font-bold">Why BreadBuddy??</h2>
-          <h3 className="text-3xl sm:text-4xl font-black tracking-tight">Finances shouldn't make you yawn.</h3>
-          <p className="text-sm sm:text-base text-white/60 font-sans leading-relaxed">
-            Bank apps are boring and spreadsheets are exhausting. BreadBuddy gives you student-first features with the aesthetic glow you deserve.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {features.map((feat, idx) => (
-            <FeatureCard 
-              key={idx}
-              icon={feat.icon}
-              title={feat.title}
-              description={feat.description}
-              badge={feat.badge}
-            />
-          ))}
-        </div>
-      </section>
+      <FeaturesBentoSection />
 
       {/* Testimonials */}
       <section className="py-20 md:py-28 px-6 max-w-7xl mx-auto border-t border-white/5">
@@ -321,23 +224,27 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* Review Section */}
+      <ReviewSection />
+
       {/* CTA Banner */}
       <section className="py-20 px-6 max-w-5xl mx-auto text-center relative">
-        <div className="absolute top-[50%] left-[50%] translate-x-[-50%] translate-y-[-50%] w-96 h-96 bg-lavender/5 rounded-full blur-3xl pointer-events-none" />
-        <div className="glass-card border-white/5 p-10 md:p-16 rounded-3xl relative z-10 flex flex-col items-center">
-          <span className="text-5xl mb-6">🍞</span>
-          <h2 className="text-3xl sm:text-4xl font-black tracking-tight mb-4">
-            Secure the bag. Save your bread.
-          </h2>
-          <p className="text-sm text-white/60 max-w-md mx-auto mb-8 leading-relaxed">
-            Create an account in 30 seconds and start tracking immediately. No spreadsheets, no stress.
-          </p>
-          <Link to="/signup">
-            <Button size="lg" className="px-10">
-              get started bestie ✨
-            </Button>
-          </Link>
-        </div>
+        <GlowingShadow>
+          <div className="p-8 md:p-14 flex flex-col items-center">
+            <span className="text-5xl mb-6">🍞</span>
+            <h2 className="text-3xl sm:text-4xl font-black tracking-tight mb-4">
+              Secure the bag, <span className="gradient-text">Save your bread.</span>
+            </h2>
+            <p className="text-sm text-white/60 max-w-md mx-auto mb-8 leading-relaxed">
+              Create an account in 30 seconds and start tracking immediately. No spreadsheets, no stress.
+            </p>
+            <Link to="/signup">
+              <Button size="lg" className="px-10">
+                get started bestie ✨
+              </Button>
+            </Link>
+          </div>
+        </GlowingShadow>
       </section>
 
       {/* Footer */}
@@ -347,13 +254,13 @@ export default function LandingPage() {
           <div className="flex items-center justify-center md:justify-start gap-2">
             <span className="text-xl">🍞</span>
             <span className="text-sm font-black tracking-tight gradient-text">BreadBuddy</span>
-            <span className="text-[10px] font-mono text-white/30">v2.0.26</span>
+            <span className="text-[10px] font-mono text-white/30">v1.0</span>
           </div>
 
           {/* Middle: Github link (centered under Get Started button) */}
           <div className="flex items-center justify-center text-xs text-white/40 font-semibold font-mono">
             <a
-              href="https://github.com/dat1aryan/Breadbuddy"
+              href="https://github.com/dat1aryan/breadbuddy-beta"
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 hover:text-white/70 transition-colors cursor-pointer"
@@ -366,7 +273,7 @@ export default function LandingPage() {
 
           {/* Right: Copyright */}
           <div className="flex items-center justify-center md:justify-end text-xs text-white/30 font-mono">
-            <p>&copy; {new Date().getFullYear()} BreadBuddy</p>
+            <p>&copy; 2027 BreadBuddy</p>
           </div>
         </div>
       </footer>

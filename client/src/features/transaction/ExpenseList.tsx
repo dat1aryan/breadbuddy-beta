@@ -234,15 +234,15 @@ export function ExpenseList({ refreshKey, user, onRefresh }: ExpenseListProps) {
   const renderTxRow = (tx: Transaction) => (
     <div
       key={tx.id}
-      className="flex items-center justify-between p-3.5 rounded-bb-sm bg-bb-surface border-2 border-bb-border hover:border-black transition-colors group"
+      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3.5 rounded-bb-sm bg-bb-surface border-2 border-bb-border hover:border-black transition-colors group"
     >
-      <div className="flex items-center gap-3.5">
-        <span className="text-2xl p-1.5 rounded-bb-xs bg-bb-bg border border-bb-border select-none">
+      <div className="flex items-center gap-3 min-w-0 flex-1">
+        <span className="text-2xl p-1.5 rounded-bb-xs bg-bb-bg border border-bb-border select-none shrink-0">
           {tx.emoji}
         </span>
-        <div>
-          <div className="flex items-center gap-2">
-            <p className="font-extrabold capitalize text-xs text-bb-text-primary">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <p className="font-extrabold capitalize text-xs text-bb-text-primary break-words">
               {tx.title}
             </p>
             <Badge
@@ -251,9 +251,9 @@ export function ExpenseList({ refreshKey, user, onRefresh }: ExpenseListProps) {
             >
               {tx.type}
             </Badge>
-            <span className="text-[10px] text-bb-text-muted font-mono">({tx.paymentMethod})</span>
+            <span className="text-[10px] text-bb-text-muted font-mono whitespace-nowrap">({tx.paymentMethod})</span>
           </div>
-          <p className="text-[11px] text-bb-text-secondary capitalize mt-0.5 font-sans">
+          <p className="text-[11px] text-bb-text-secondary capitalize mt-0.5 font-sans break-words">
             {tx.category} {tx.description && ` • ${tx.description}`}
           </p>
           <p className="text-[9px] text-bb-text-muted font-mono tracking-wider">
@@ -262,35 +262,41 @@ export function ExpenseList({ refreshKey, user, onRefresh }: ExpenseListProps) {
         </div>
       </div>
       
-      <div className="flex items-center gap-3">
-        <span className={`font-mono font-black text-sm ${
+      <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-11 sm:pl-0">
+        <span className={`font-mono font-black text-sm whitespace-nowrap ${
           tx.type === 'income' ? 'text-bb-lime' : 'text-bb-coral'
         }`}>
           {tx.type === 'income' ? '+' : '-'}{currencySymbol}{formatAmountNumber(tx.amount, currencySymbol)}
         </span>
         
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="flex items-center gap-1.5 sm:gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity">
           <button
+            type="button"
             onClick={() => handleOpenDuplicate(tx)}
-            className="p-1.5 rounded-bb-xs bg-bb-surface border border-bb-border hover:bg-bb-bg text-bb-text-muted hover:text-bb-text-primary transition-colors"
+            className="p-2 sm:p-1.5 rounded-bb-xs bg-bb-surface border border-bb-border hover:bg-bb-bg text-bb-text-muted hover:text-bb-text-primary transition-colors cursor-pointer"
             title="Duplicate"
+            aria-label="Duplicate transaction"
           >
             <Copy size={13} />
           </button>
           <button
+            type="button"
             onClick={() => handleOpenEdit(tx)}
-            className="p-1.5 rounded-bb-xs bg-bb-surface border border-bb-border hover:bg-bb-bg text-bb-text-muted hover:text-bb-text-primary transition-colors"
+            className="p-2 sm:p-1.5 rounded-bb-xs bg-bb-surface border border-bb-border hover:bg-bb-bg text-bb-text-muted hover:text-bb-text-primary transition-colors cursor-pointer"
             title="Edit"
+            aria-label="Edit transaction"
           >
             <Edit2 size={13} />
           </button>
           <button
+            type="button"
             onClick={() => {
               setDeleteTargetId(tx.id);
               setIsDeleteConfirmOpen(true);
             }}
-            className="p-1.5 rounded-bb-xs bg-bb-surface border border-bb-border hover:bg-bb-coral hover:text-bb-coral-fg hover:border-black text-bb-text-muted transition-colors"
+            className="p-2 sm:p-1.5 rounded-bb-xs bg-bb-surface border border-bb-border hover:bg-bb-coral hover:text-bb-coral-fg hover:border-black text-bb-text-muted transition-colors cursor-pointer"
             title="Delete"
+            aria-label="Delete transaction"
           >
             <Trash2 size={13} />
           </button>
@@ -310,24 +316,30 @@ export function ExpenseList({ refreshKey, user, onRefresh }: ExpenseListProps) {
 
       {/* ── Section A: Summary Bar — only when filtered results exist ── */}
       {filteredTransactions.length > 0 && (
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
           <StatBlock
             label="Total In"
             value={`${currencySymbol}${formatAmountNumber(totalIn, currencySymbol)}`}
             accent="lime"
             size="sm"
+            className="p-3 sm:p-4 min-w-0"
+            valueClassName="!text-base sm:!text-xl md:!text-stat-sm tabular-nums truncate"
           />
           <StatBlock
             label="Total Out"
             value={`${currencySymbol}${formatAmountNumber(totalOut, currencySymbol)}`}
             accent="coral"
             size="sm"
+            className="p-3 sm:p-4 min-w-0"
+            valueClassName="!text-base sm:!text-xl md:!text-stat-sm tabular-nums truncate"
           />
           <StatBlock
             label="Net"
-            value={`${net >= 0 ? '+' : ''}${currencySymbol}${formatAmountNumber(Math.abs(net), currencySymbol)}`}
+            value={`${net >= 0 ? '+' : '-'}${currencySymbol}${formatAmountNumber(Math.abs(net), currencySymbol)}`}
             accent={net >= 0 ? 'lime' : 'coral'}
             size="sm"
+            className="col-span-2 sm:col-span-1 p-3 sm:p-4 min-w-0"
+            valueClassName="!text-base sm:!text-xl md:!text-stat-sm tabular-nums truncate"
           />
         </div>
       )}

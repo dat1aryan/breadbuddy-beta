@@ -153,7 +153,7 @@ export function Settings({ user }: SettingsProps) {
         toast.success("Welcome back! Everything's right where you left it.");
         setTimeout(() => window.location.reload(), 1500);
       } catch {
-        toast.error('Import failed. Check your backup, local server and available storage.');
+        toast.error('Import failed. Check your backup file and connection, then try again.');
       } finally {
         setIsImportConfirmOpen(false);
         setPendingFile(null);
@@ -252,7 +252,7 @@ export function Settings({ user }: SettingsProps) {
           <div className="space-y-6 animate-fade-in font-sans">
             <div>
               <h3 className="text-sm font-black text-bb-text-primary uppercase tracking-wider font-mono">Your Data</h3>
-              <p className="text-[10px] text-bb-text-muted mt-1">Everything stays safely on your device. Backup whenever you want.</p>
+              <p className="text-[10px] text-bb-text-muted mt-1">Export your records or restore a backup whenever you want.</p>
             </div>
 
             <div className="space-y-4">
@@ -313,7 +313,7 @@ export function Settings({ user }: SettingsProps) {
                     BreadBuddy
                   </h3>
                   <span className="px-2 py-0.5 rounded-bb-xs bg-bb-lime text-black border border-black font-mono text-[9px] font-black uppercase shadow-[1px_1px_0px_0px_#000]">
-                    v2.0.26
+                    v1.0
                   </span>
                 </div>
                 <p className="text-xs sm:text-sm text-bb-text-secondary leading-relaxed font-medium">
@@ -321,13 +321,13 @@ export function Settings({ user }: SettingsProps) {
                 </p>
                 <div className="flex flex-wrap gap-2 pt-1">
                   <span className="px-2.5 py-1 rounded-bb-xs bg-bb-surface border-2 border-bb-border text-[10px] font-mono font-bold text-bb-text-primary flex items-center gap-1.5 shadow-[2px_2px_0px_0px_#000]">
-                    <Lock size={12} className="text-bb-lime" /> 100% Offline & Private
+                    <Lock size={12} className="text-bb-lime" /> Private & Synced
                   </span>
                   <span className="px-2.5 py-1 rounded-bb-xs bg-bb-surface border-2 border-bb-border text-[10px] font-mono font-bold text-bb-text-primary flex items-center gap-1.5 shadow-[2px_2px_0px_0px_#000]">
                     <Sparkles size={12} className="text-bb-violet" /> AI Bro Powered
                   </span>
                   <span className="px-2.5 py-1 rounded-bb-xs bg-bb-surface border-2 border-bb-border text-[10px] font-mono font-bold text-bb-text-primary flex items-center gap-1.5 shadow-[2px_2px_0px_0px_#000]">
-                    <Award size={12} className="text-bb-amber" /> Gamified Ranks
+                    <Award size={12} className="text-amber-400" /> Gamified Ranks
                   </span>
                 </div>
               </div>
@@ -390,16 +390,16 @@ export function Settings({ user }: SettingsProps) {
               </div>
 
               {/* Pillar 4: Gamified Mastery & Streaks */}
-              <div className="p-5 rounded-bb-sm bg-bb-surface/40 border-2 border-bb-border hover:border-bb-amber transition-all flex flex-col justify-between space-y-3 shadow-[3px_3px_0px_0px_#000]">
+              <div className="p-5 rounded-bb-sm bg-bb-surface/40 border-2 border-bb-border hover:border-amber-400 transition-all flex flex-col justify-between space-y-3 shadow-[3px_3px_0px_0px_#000]">
                 <div className="flex items-center gap-3 border-b-2 border-bb-border/50 pb-3">
-                  <div className="w-10 h-10 rounded-bb-xs bg-bb-amber/20 border-2 border-black flex items-center justify-center text-xl shrink-0 shadow-[2px_2px_0px_0px_#000]">
+                  <div className="w-10 h-10 rounded-bb-xs bg-amber-400/20 border-2 border-black flex items-center justify-center text-xl shrink-0 shadow-[2px_2px_0px_0px_#000]">
                     🏆
                   </div>
                   <div>
                     <h4 className="text-xs font-black text-bb-text-primary uppercase tracking-wider font-mono">
                       Gamified Level Mastery
                     </h4>
-                    <span className="text-[10px] text-bb-amber font-mono font-bold">Ranks, Streaks & Trophies</span>
+                    <span className="text-[10px] text-amber-400 font-mono font-bold">Ranks, Streaks & Trophies</span>
                   </div>
                 </div>
                 <p className="text-xs text-bb-text-secondary leading-relaxed font-sans">
@@ -416,10 +416,10 @@ export function Settings({ user }: SettingsProps) {
                 </div>
                 <div>
                   <h4 className="text-xs font-black text-bb-text-primary uppercase tracking-wider font-mono flex items-center gap-2">
-                    100% Private & Offline-First
+                    Private by Design, Synced Everywhere
                   </h4>
                   <p className="text-xs text-bb-text-secondary mt-0.5 leading-relaxed font-sans">
-                    Your financial data never leaves your device. Everything is saved locally in browser storage with zero remote telemetry.
+                    Your budget stays synced to your BreadBuddy account with zero bank logins, zero ad tracking, and one-click JSON or Excel export anytime.
                   </p>
                 </div>
               </div>
@@ -428,12 +428,12 @@ export function Settings({ user }: SettingsProps) {
             {/* Footer & Build info */}
             <div className="pt-4 border-t-2 border-bb-border flex flex-col sm:flex-row justify-between items-center gap-3 text-xs font-mono select-none">
               <div className="flex items-center gap-3 text-bb-text-muted">
-                <span>BUILD: LOCAL_SECURE</span>
+                <span>RELEASE: BETA</span>
                 <span>•</span>
-                <span>VERSION: 2.0.26</span>
+                <span>VERSION: v1.0</span>
               </div>
               <a
-                href="https://github.com/dat1aryan/Breadbuddy"
+                href="https://github.com/dat1aryan/breadbuddy-beta"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1.5 px-3 py-1 rounded-bb-xs bg-bb-surface border-2 border-black text-bb-text-primary text-xs font-bold font-mono hover:bg-bb-bg transition-colors shadow-[2px_2px_0px_0px_#000]"
@@ -453,7 +453,7 @@ export function Settings({ user }: SettingsProps) {
         }}
         onConfirm={executeImportJSON}
         title="Restore Backup"
-        message="Are you sure you want to overwrite all local data with this backup? This cannot be undone."
+        message="Are you sure you want to overwrite your account data with this backup? This cannot be undone."
         confirmText="Yes, import it"
         cancelText="Cancel"
       />
@@ -475,7 +475,7 @@ export function Settings({ user }: SettingsProps) {
         }}
         onConfirm={executeDeleteLocalData}
         title="Delete My Account"
-        message={isDeletingAccount ? 'Deleting your account…' : 'This permanently deletes your account from our server AND wipes all local data (transactions, goals, streaks). This cannot be undone.'}
+        message={isDeletingAccount ? 'Deleting your account…' : 'This permanently deletes your account and all saved data (transactions, goals, streaks). This cannot be undone.'}
         confirmText={isDeletingAccount ? 'Deleting…' : 'Yes, delete forever'}
         cancelText="Cancel"
       />

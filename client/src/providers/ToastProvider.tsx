@@ -46,7 +46,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       
       {/* Toast Render Layer */}
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-3 max-w-sm w-full pointer-events-none">
+      <div className="fixed top-4 inset-x-3 sm:top-auto sm:bottom-6 sm:left-auto sm:right-6 z-50 flex flex-col gap-3 sm:max-w-sm sm:w-full pointer-events-none">
         <AnimatePresence>
           {toasts.map((toast) => {
             // 5. Flat neo-brutal surface — no backdrop-blur, shadow-[4px_4px_0px_#000], rounded-bb-sm

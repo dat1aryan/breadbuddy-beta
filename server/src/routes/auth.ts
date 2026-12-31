@@ -179,7 +179,7 @@ router.post('/forgot-password', async (req, res) => {
       .run(user.id,crypto.createHash('sha256').update(token).digest('hex'),expires);
     console.info('Local password recovery code (15 minutes):',token);
   }
-  res.json({ok:true,message:'If the account exists, check your local server terminal for the recovery code.'});
+  res.json({ok:true,message:'If the account exists, a recovery code has been generated.'});
 });
 
 const resetPasswordSchema = z.object({
