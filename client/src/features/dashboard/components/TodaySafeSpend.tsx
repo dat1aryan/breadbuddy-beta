@@ -3,6 +3,8 @@ import { ShieldCheck, HelpCircle } from 'lucide-react';
 import { Card } from '../../../components/ui/Card';
 import { Badge } from '../../../components/ui/Badge';
 import { StatBlock } from '../../../components/ui/StatBlock';
+import { AiPulseIndicator } from '../../../components/ui/AiPulseIndicator';
+import { extractTextSlot, useAmbientInsights } from '../../../hooks/useAmbientInsights';
 
 interface TodaySafeSpendProps {
   userId: number;
@@ -12,13 +14,17 @@ interface TodaySafeSpendProps {
 }
 
 export function TodaySafeSpend({ userId, allowance, remainingCash, currency }: TodaySafeSpendProps) {
+  const ambient = useAmbientInsights(['safe_spend_nudge']);
+  const liveNudge = extractTextSlot(ambient?.slots.safe_spend_nudge);
+  const isUpdating = Boolean(ambient?.loadingSlots);
+
   if (allowance <= 0) {
     return (
       <Card accent="lime" glassy className="p-5 flex flex-col justify-between">
         <div className="space-y-3">
           <div className="flex justify-between items-center">
             <h3 className="text-xs font-bold text-bb-text-primary uppercase tracking-wider font-mono">
-              Today's Safe Spend
+              Today&apos;s Safe Spend
             </h3>
             <Badge variant="neutral" size="sm">
               <HelpCircle size={10} /> Setup Required
@@ -42,7 +48,7 @@ export function TodaySafeSpend({ userId, allowance, remainingCash, currency }: T
       <div className="space-y-3">
         <div className="flex justify-between items-center">
           <h3 className="text-xs font-bold text-bb-text-primary uppercase tracking-wider font-mono">
-            Today's Safe Spend
+            Today&apos;s Safe Spend
           </h3>
           <Badge variant="violet" size="sm">
             <ShieldCheck size={10} /> Safe Zone
@@ -56,6 +62,13 @@ export function TodaySafeSpend({ userId, allowance, remainingCash, currency }: T
           accent="lime"
           size="md"
         />
+
+        {liveNudge && (
+          <p className="text-[11px] text-bb-text-secondary leading-relaxed font-sans flex items-start gap-2 pt-1 border-t border-white/5">
+            <AiPulseIndicator isUpdating={isUpdating} className="mt-[4px]" />
+            <span>{liveNudge}</span>
+          </p>
+        )}
       </div>
     </Card>
   );

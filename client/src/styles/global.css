@@ -206,3 +206,29 @@
 .journey-xp-fill {
   background: linear-gradient(180deg, #d2ff87, #a8e635 60%, #85bb24);
 }
+
+@keyframes bbAiPulseRing {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+.bb-ai-pulse-ring {
+  animation: bbAiPulseRing 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bb-ai-pulse-ring {
+    animation: none;
+    opacity: 0;
+  }
+}

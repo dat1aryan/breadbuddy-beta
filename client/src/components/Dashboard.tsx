@@ -19,6 +19,9 @@ import { DailyWelcomeModal } from '../features/dashboard/components/DailyWelcome
 import { financeEngine } from '../lib/financeEngine';
 import { subscriptionEngine } from '../lib/subscriptionEngine';
 import { api } from '../lib/api';
+import { MutationHint } from '../lib/aiClient';
+import { AmbientAIProvider, useAmbientAI, AI_MUTATED_EVENT } from '../hooks/useAmbientInsights';
+import { AiConsentModal } from '../features/chat/components/AiConsentModal';
 
 interface DashboardProps {
   user: User;
@@ -28,6 +31,20 @@ interface DashboardProps {
 }
 
 type TabType = 'dashboard' | 'transactions' | 'aibro' | 'chill' | 'goals' | 'profile' | 'settings';
+
+function DashboardConsentHost() {
+  const ai = useAmbientAI();
+  if (!ai) return null;
+  return (
+    <AiConsentModal
+      isOpen={ai.isConsentModalOpen}
+      onClose={ai.closeConsentModal}
+      onAccept={ai.acceptConsent}
+      tier={ai.status?.tier ?? 'free'}
+      configured={ai.status?.configured ?? true}
+    />
+  );
+}
 
 export function Dashboard({ user, onDailyBreadShown, onLogout, onUpdateUser }: DashboardProps) {
   const sync = useRef<ReturnType<typeof startSync>>();
@@ -161,6 +178,73 @@ export function Dashboard({ user, onDailyBreadShown, onLogout, onUpdateUser }: D
     };
   }, []);
 
+  // Pre-action sync flush hook so pending local edits push cleanly before server AI mutations run
+  useEffect(() => {
+    const handleFlushRequest = (event: Event) => {
+      const detail = (event as CustomEvent<{ resolve?: () => void }>).detail;
+      const done = detail?.resolve;
+      const runFlush = sync.current?.retry();
+      if (runFlush && typeof (runFlush as Promise<unknown>).then === 'function') {
+        (runFlush as Promise<unknown>).finally(() => done?.());
+      } else {
+        done?.();
+      }
+    };
+    window.addEventListener('breadbuddy-sync-flush-request', handleFlushRequest);
+    return () => window.removeEventListener('breadbuddy-sync-flush-request', handleFlushRequest);
+  }, []);
+
+  // Server-to-client AI mutation refresh protocol (#30 Section 0.1)
+  useEffect(() => {
+    let active = true;
+    const handleAiMutated = async (event: Event) => {
+      const detail = (event as CustomEvent<MutationHint | undefined>).detail;
+      const token = getToken();
+
+      // (a) Refresh user profile if server mutated users table (e.g. allowance/currency)
+      if (detail?.userProfileChanged && token) {
+        try {
+          const fresh = await api.me();
+          if (active && getToken() === token && fresh.id === user.id) {
+            setAuth(token, fresh);
+            onUpdateUser(fresh);
+          }
+        } catch {
+          // Offline or transient error; local cache remains intact
+        }
+      }
+
+      // (b) Await sync pull to bring updated KV blobs + revisions into localStorage with zero conflict
+      try {
+        await sync.current?.retry();
+      } catch {
+        // Sync handles retry backoff automatically
+      }
+
+      if (!active) return;
+
+      // (c) Update React state and notify listeners
+      setRefreshKey((k) => k + 1);
+      setSnapshot((k) => k + 1);
+      window.dispatchEvent(new Event('finance-updated'));
+      window.dispatchEvent(new Event('breadbuddy-settings-updated'));
+
+      // (d) Record progression AFTER pull settles so XP/achievements reflect server mutations
+      try {
+        progressionEngine.record(user.id);
+        window.dispatchEvent(new Event('rewards-refreshed'));
+      } catch {
+        // Ignore progression errors
+      }
+    };
+
+    window.addEventListener(AI_MUTATED_EVENT, handleAiMutated);
+    return () => {
+      active = false;
+      window.removeEventListener(AI_MUTATED_EVENT, handleAiMutated);
+    };
+  }, [user.id, onUpdateUser]);
+
   const handleLogout = () => {
     clearAuth();
     onLogout();
@@ -174,81 +258,84 @@ export function Dashboard({ user, onDailyBreadShown, onLogout, onUpdateUser }: D
     );
 
   return (
-    <AppLayout user={user} activeTab={activeTab} onChangeTab={handleTabChange} onLogout={handleLogout}>
-      {status.message && (
-        <div role="status" className="mb-3 rounded-lg bg-bb-surface p-3 text-sm">
-          {status.message}
-          {status.conflicts ? (
-            <div className="flex flex-wrap gap-3">
-              <span>{status.conflicts.map((k) => k.slice(11, k.lastIndexOf('_'))).join(', ')}</span>
-              <button className="underline" onClick={() => sync.current?.resolve('local')}>
-                Keep this device
-              </button>
-              <button className="underline" onClick={() => sync.current?.resolve('server')}>
-                Use server copy
-              </button>
-            </div>
-          ) : (
-            ready && (
-              <button className="ml-3 underline" onClick={() => sync.current?.retry()}>
-                Retry
-              </button>
-            )
-          )}
-        </div>
-      )}
-      {activeTab === 'dashboard' && (
-        <DashboardOverview
-          user={user}
-          summary={summary}
-          loading={loading}
-          onRefresh={() => setRefreshKey((k) => k + 1)}
-          onUpdateUser={onUpdateUser}
-          onNavigateTab={handleTabChange}
-          shortcut={shortcut}
-          onShortcutHandled={() => setShortcut(null)}
-        />
-      )}
-
-      {activeTab === 'transactions' && (
-        <Card glassy className="p-6 border-white/10 space-y-4">
-          <div className="border-b border-white/5 pb-4 select-none flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-bb-lime/10 border border-bb-lime/20 flex items-center justify-center text-bb-lime shadow-sm shadow-bb-lime/10 flex-shrink-0">
-              <Receipt size={18} />
-            </div>
-            <h2 className="text-xl md:text-2xl font-display font-black tracking-tight text-bb-text-primary uppercase">
-              Transactions
-            </h2>
+    <AmbientAIProvider userId={user.id}>
+      <AppLayout user={user} activeTab={activeTab} onChangeTab={handleTabChange} onLogout={handleLogout}>
+        {status.message && (
+          <div role="status" className="mb-3 rounded-lg bg-bb-surface p-3 text-sm">
+            {status.message}
+            {status.conflicts ? (
+              <div className="flex flex-wrap gap-3">
+                <span>{status.conflicts.map((k) => k.slice(11, k.lastIndexOf('_'))).join(', ')}</span>
+                <button className="underline" onClick={() => sync.current?.resolve('local')}>
+                  Keep this device
+                </button>
+                <button className="underline" onClick={() => sync.current?.resolve('server')}>
+                  Use server copy
+                </button>
+              </div>
+            ) : (
+              ready && (
+                <button className="ml-3 underline" onClick={() => sync.current?.retry()}>
+                  Retry
+                </button>
+              )
+            )}
           </div>
-          <ExpenseList refreshKey={refreshKey} user={user} onRefresh={() => setRefreshKey((k) => k + 1)} />
-        </Card>
-      )}
+        )}
+        {activeTab === 'dashboard' && (
+          <DashboardOverview
+            user={user}
+            summary={summary}
+            loading={loading}
+            onRefresh={() => setRefreshKey((k) => k + 1)}
+            onUpdateUser={onUpdateUser}
+            onNavigateTab={handleTabChange}
+            shortcut={shortcut}
+            onShortcutHandled={() => setShortcut(null)}
+          />
+        )}
 
-      {activeTab === 'aibro' && <AIBro user={user} />}
+        {activeTab === 'transactions' && (
+          <Card glassy className="p-6 border-white/10 space-y-4">
+            <div className="border-b border-white/5 pb-4 select-none flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-bb-lime/10 border border-bb-lime/20 flex items-center justify-center text-bb-lime shadow-sm shadow-bb-lime/10 flex-shrink-0">
+                <Receipt size={18} />
+              </div>
+              <h2 className="text-xl md:text-2xl font-display font-black tracking-tight text-bb-text-primary uppercase">
+                Transactions
+              </h2>
+            </div>
+            <ExpenseList refreshKey={refreshKey} user={user} onRefresh={() => setRefreshKey((k) => k + 1)} />
+          </Card>
+        )}
 
-      {activeTab === 'chill' && <ChillZone />}
+        {activeTab === 'aibro' && <AIBro user={user} />}
 
-      {activeTab === 'goals' && <GoalsZone key={snapshot} user={user} />}
+        {activeTab === 'chill' && <ChillZone />}
 
-      {activeTab === 'profile' && <UserProfile user={user} onUpdateUser={onUpdateUser} />}
+        {activeTab === 'goals' && <GoalsZone key={snapshot} user={user} />}
 
-      {activeTab === 'settings' && <Settings user={user} onUpdateUser={onUpdateUser} />}
+        {activeTab === 'profile' && <UserProfile user={user} onUpdateUser={onUpdateUser} />}
 
-      <DailyWelcomeModal
-        userId={user.id}
-        currency={user.currency || '₹'}
-        remainingCash={summary ? summary.remaining : 0}
-        onDailyBreadShown={onDailyBreadShown}
-        onAddTransaction={() => {
-          handleTabChange('dashboard');
-          setShortcut('expense');
-        }}
-        onEditAllowance={() => {
-          handleTabChange('dashboard');
-          setShortcut('allowance');
-        }}
-        onOpenGoals={() => handleTabChange('goals')}
-      />
-    </AppLayout>
+        {activeTab === 'settings' && <Settings user={user} onUpdateUser={onUpdateUser} />}
+
+        <DailyWelcomeModal
+          userId={user.id}
+          currency={user.currency || '₹'}
+          remainingCash={summary ? summary.remaining : 0}
+          onDailyBreadShown={onDailyBreadShown}
+          onAddTransaction={() => {
+            handleTabChange('dashboard');
+            setShortcut('expense');
+          }}
+          onEditAllowance={() => {
+            handleTabChange('dashboard');
+            setShortcut('allowance');
+          }}
+          onOpenGoals={() => handleTabChange('goals')}
+        />
+      </AppLayout>
+      <DashboardConsentHost />
+    </AmbientAIProvider>
   );
 }

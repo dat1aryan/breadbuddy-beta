@@ -2,7 +2,9 @@ import { ShieldCheck, TrendingUp, TrendingDown, HelpCircle } from 'lucide-react'
 import { Card } from '../../../components/ui/Card';
 import { Badge, BadgeVariant } from '../../../components/ui/Badge';
 import { ProgressBar } from '../../../components/ui/ProgressBar';
+import { AiPulseIndicator } from '../../../components/ui/AiPulseIndicator';
 import { financeEngine } from '../../../lib/financeEngine';
+import { extractTextSlot, useAmbientInsights } from '../../../hooks/useAmbientInsights';
 
 interface FinancialHealthProps {
   userId: number;
@@ -10,6 +12,9 @@ interface FinancialHealthProps {
 }
 
 export function FinancialHealth({ userId, allowance }: FinancialHealthProps) {
+  const ambient = useAmbientInsights(['financial_health_tip']);
+  const liveTip = extractTextSlot(ambient?.slots.financial_health_tip);
+  const isUpdating = Boolean(ambient?.loadingSlots);
   const transactions = financeEngine.getTransactionsForCycle(userId);
   const expenses = transactions.filter((t) => t.type === 'expense');
 
@@ -65,31 +70,31 @@ export function FinancialHealth({ userId, allowance }: FinancialHealthProps) {
 
   let statusText = 'Excellent';
   let badgeVariant: BadgeVariant = 'violet';
-  let description = 'Your spending pace is healthy and well within limits.';
+  let fallbackDescription = `${Math.round(spentPercent)}% of monthly allowance spent so far.`;
 
   if (transactions.length === 0) {
     statusText = 'Healthy';
     badgeVariant = 'violet';
-    description = 'No transactions recorded this month.';
+    fallbackDescription = 'No transactions recorded this month yet.';
   } else if (score <= 50 && score > 20) {
     statusText = 'Moderate';
     badgeVariant = 'paper';
-    description = 'Spend pace is moderate. Watch your budget limits.';
+    fallbackDescription = `${Math.round(spentPercent)}% of monthly allowance used.`;
   } else if (score <= 20) {
     statusText = 'Critical';
     badgeVariant = 'coral';
-    description = 'Spending pace is high. Actions required to stay within limits.';
+    fallbackDescription = `${Math.round(spentPercent)}% of monthly allowance used — near or over budget.`;
   }
 
   return (
     <Card accent={score > 50 ? 'violet' : score > 20 ? 'paper' : 'coral'} glassy className="p-5 flex flex-col justify-between">
       <div className="space-y-4">
-        <div className="flex justify-between items-start">
+        <div className="flex justify-between items-start gap-2">
           <div>
             <h3 className="text-xs font-bold text-bb-text-primary uppercase tracking-wider font-mono">
               Financial Health
             </h3>
-            <div className="mt-1.5">
+            <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
               <Badge variant={badgeVariant} size="sm">
                 <ShieldCheck size={10} /> {statusText}
               </Badge>
@@ -113,9 +118,16 @@ export function FinancialHealth({ userId, allowance }: FinancialHealthProps) {
           valueLabel={`${score}/100`}
         />
 
-        <p className="text-xs text-bb-text-secondary leading-relaxed font-sans">
-          {description}
-        </p>
+        {liveTip ? (
+          <p className="text-xs text-bb-text-secondary leading-relaxed font-sans flex items-start gap-2">
+            <AiPulseIndicator isUpdating={isUpdating} className="mt-[5px]" />
+            <span>{liveTip}</span>
+          </p>
+        ) : (
+          <p className="text-xs text-bb-text-secondary leading-relaxed font-sans">
+            {fallbackDescription}
+          </p>
+        )}
       </div>
     </Card>
   );

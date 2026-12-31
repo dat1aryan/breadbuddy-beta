@@ -1,8 +1,11 @@
-import { BookOpen } from 'lucide-react';
+import { BookOpen, WifiOff, Loader2 } from 'lucide-react';
 import { Card } from '../../../components/ui/Card';
+import { Badge } from '../../../components/ui/Badge';
+import { Button } from '../../../components/ui/Button';
+import { LiveStatus } from '../../../components/ui/AiPulseIndicator';
 import { EmptyState } from '../../../components/feedback/EmptyState';
-import { financeEngine, DEFAULT_CATEGORIES } from '../../../lib/financeEngine';
-import { savingsEngine } from '../../../lib/savingsEngine';
+import { financeEngine } from '../../../lib/financeEngine';
+import { extractMoneyStorySlot, useAmbientInsights } from '../../../hooks/useAmbientInsights';
 
 interface MoneyStoryProps {
   userId: number;
@@ -10,10 +13,12 @@ interface MoneyStoryProps {
 }
 
 export function MoneyStory({ userId, allowance }: MoneyStoryProps) {
-  const goals = savingsEngine.getGoals(userId).filter((g) => !g.archived);
+  const ambient = useAmbientInsights(['money_story']);
+  const liveStoryPoints = extractMoneyStorySlot(ambient?.slots.money_story);
   const transactions = financeEngine.getTransactionsForCycle(userId);
-  const expenses = transactions.filter((t) => t.type === 'expense');
-  const incomes = transactions.filter((t) => t.type === 'income');
+  const isOffline = Boolean(
+    ambient && !ambient.statusLoading && (!ambient.status || !ambient.status.configured || !ambient.status.enabled)
+  );
 
   if (transactions.length === 0) {
     return (
@@ -37,72 +42,73 @@ export function MoneyStory({ userId, allowance }: MoneyStoryProps) {
     );
   }
 
+  const expenses = transactions.filter((t) => t.type === 'expense');
   const totalSpent = expenses.reduce((acc, t) => acc + t.amount, 0);
-  const totalIncome = incomes.reduce((acc, t) => acc + t.amount, 0);
-  const totalBudget = allowance + totalIncome;
-  const spentPercent = totalBudget > 0 ? ((totalSpent / totalBudget) * 100).toFixed(0) : '0';
-
-  const categoryTotals: Record<string, number> = {};
-  expenses.forEach((e) => {
-    categoryTotals[e.category] = (categoryTotals[e.category] || 0) + e.amount;
-  });
-
-  let topCategory = '';
-  let topAmount = 0;
-  Object.entries(categoryTotals).forEach(([cat, amt]) => {
-    if (amt > topAmount) {
-      topAmount = amt;
-      topCategory = cat;
-    }
-  });
-
-  const catInfo = DEFAULT_CATEGORIES.find((c) => c.value === topCategory);
-  const catLabel = catInfo ? catInfo.label : topCategory;
-  const catEmoji = catInfo ? catInfo.emoji : '✨';
-  const topCatPercent = totalSpent > 0 ? ((topAmount / totalSpent) * 100).toFixed(0) : '0';
-
-  const storyPoints = [
-    {
-      text: `You have spent ${spentPercent}% of your monthly allowance so far. Keep an eye on it!`,
-      emoji: '🪙'
-    },
-    {
-      text: `${catLabel} is your top splurge category, taking up ${topCatPercent}% of your total spending.`,
-      emoji: catEmoji
-    }
-  ];
-
-  if (goals.length > 0) {
-    const goal = goals[0];
-    const safeTarget = Math.max(goal.target_amount || 1, 1);
-    const progress = Math.min((goal.current_amount / safeTarget) * 100, 100);
-    storyPoints.push({
-      text: `Nice job setting aside money for ${goal.title}! You are ${progress.toFixed(0)}% of the way to your target.`,
-      emoji: '🎯'
-    });
-  }
+  const spentPercent = allowance > 0 ? Math.round((totalSpent / allowance) * 100) : 0;
 
   return (
     <Card accent="violet" glassy className="p-5 flex flex-col justify-between h-full">
       <div>
-        <div className="flex justify-between items-center mb-4 select-none">
+        <div className="flex justify-between items-center mb-4 select-none gap-2">
           <h3 className="text-xs font-bold text-bb-text-primary uppercase tracking-wider font-mono flex items-center gap-2">
             <BookOpen className="text-bb-lime" size={14} />
             Money Story
           </h3>
-          <span className="text-label text-bb-violet font-mono uppercase tracking-wider font-bold">Summary</span>
+          {liveStoryPoints ? (
+            <LiveStatus isUpdating={Boolean(ambient?.loadingSlots)} />
+          ) : ambient?.consentRequired ? (
+            <Badge variant="violet" size="sm">Opt-In</Badge>
+          ) : isOffline ? (
+            <Badge variant="coral" size="sm">Offline</Badge>
+          ) : (
+            <span className="text-label text-bb-violet font-mono uppercase tracking-wider font-bold">Summary</span>
+          )}
         </div>
 
-        <div className="space-y-3">
-          {storyPoints.map((pt, idx) => (
-            <div key={idx} className="flex items-start gap-3 p-3 rounded-bb-sm bg-bb-bg border-2 border-bb-border">
-              <span className="text-xl select-none flex-shrink-0">{pt.emoji}</span>
-              <p className="text-xs text-bb-text-secondary leading-relaxed font-sans">
-                {pt.text}
+        {liveStoryPoints && liveStoryPoints.length > 0 ? (
+          <div className="space-y-3">
+            {liveStoryPoints.slice(0, 3).map((pt, idx) => (
+              <div key={idx} className="flex items-start gap-3 p-3 rounded-bb-sm bg-bb-bg border-2 border-bb-border">
+                <span className="text-xl select-none flex-shrink-0">{pt.emoji}</span>
+                <p className="text-xs text-bb-text-secondary leading-relaxed font-sans font-medium">
+                  {pt.text}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : ambient?.consentRequired ? (
+          <div className="p-4 rounded-bb-sm bg-bb-bg border-2 border-bb-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-bb-text-primary">
+                Personalized AI Money Story is paused
+              </p>
+              <p className="text-xs text-bb-text-secondary leading-relaxed">
+                {transactions.length} transactions logged this cycle ({spentPercent}% of allowance used). Enable AI Bro to generate your custom narrative.
               </p>
             </div>
-          ))}
-        </div>
+            <Button size="sm" variant="primary" onClick={() => ambient.openConsentModal()} className="shrink-0 self-start sm:self-center">
+              Enable AI Bro
+            </Button>
+          </div>
+        ) : isOffline ? (
+          <div className="p-4 rounded-bb-sm bg-bb-bg border-2 border-bb-border space-y-2">
+            <p className="text-xs font-bold text-bb-coral flex items-center gap-1.5">
+              <WifiOff size={13} /> AI Bro is offline right now
+            </p>
+            <p className="text-xs text-bb-text-secondary leading-relaxed">
+              AI Bro is temporarily unavailable right now. Meanwhile, your cycle has {transactions.length} logged transactions ({spentPercent}% of allowance used).
+            </p>
+          </div>
+        ) : ambient?.ambientDisabledByUser ? (
+          <div className="p-4 rounded-bb-sm bg-bb-bg border-2 border-bb-border text-xs text-bb-text-muted font-semibold">
+            Ambient insights are disabled in Settings &rarr; AI Bro &amp; Privacy. ({transactions.length} transactions logged this cycle.)
+          </div>
+        ) : (
+          <div className="py-8 flex items-center justify-center gap-2 text-xs font-mono text-bb-text-muted">
+            <Loader2 size={14} className="animate-spin text-bb-violet" />
+            <span>Writing your Money Story…</span>
+          </div>
+        )}
       </div>
     </Card>
   );

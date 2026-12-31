@@ -10,10 +10,12 @@ import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { Badge } from '../../components/ui/Badge';
+import { AiPulseIndicator } from '../../components/ui/AiPulseIndicator';
 import { EmptyState } from '../../components/feedback/EmptyState';
 import { useToast } from '../../hooks/useToast';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import { formatCurrency } from '../../utils/currencyUtils';
+import { useAmbientAI } from '../../hooks/useAmbientInsights';
 
 const GOAL_VIEWS = [
   { id: 'active', label: 'Active Goals', icon: <Target size={14} />, activeClass: 'bg-[#c39aff]' },
@@ -44,6 +46,8 @@ export function GoalsZone({ user }: GoalsZoneProps) {
   const [customFundAmounts, setCustomFundAmounts] = useState<Record<number, string>>({});
   const toast = useToast();
   const userId = user.id;
+
+  const ambient = useAmbientAI();
 
   // Add Goal confirmation state
   const [isAddGoalConfirmOpen, setIsAddGoalConfirmOpen] = useState(false);
@@ -234,7 +238,15 @@ export function GoalsZone({ user }: GoalsZoneProps) {
         <div>
           <h2 className="text-xl md:text-2xl font-display font-black text-bb-text-primary flex items-center gap-2 tracking-tight">
             <Target className="text-bb-violet" size={20} />
-            Saving Goals
+            <span>Saving Goals</span>
+            {ambient?.isLiveAvailable && (
+              <AiPulseIndicator
+                size="sm"
+                pulse={false}
+                isUpdating={Boolean(ambient.loadingSlots)}
+                tooltip="AI Bro is live and connected"
+              />
+            )}
           </h2>
           <p className="text-xs text-bb-text-secondary">Track and fund your long-term saving goals.</p>
         </div>

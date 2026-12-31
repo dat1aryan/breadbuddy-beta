@@ -13,6 +13,7 @@ import { preferencesEngine } from '../../../lib/preferencesEngine';
 import { getUser } from '../../../lib/auth';
 import { getStreakContext, getStreakMessage } from '../../../utils/streakUtils';
 import { dailyBudget, isBirthdayToday } from '../../../utils/dateUtils';
+import { extractDailyBriefSlot, useAmbientInsights } from '../../../hooks/useAmbientInsights';
 
 export interface DailyBreadModalProps {
   userId: number;
@@ -53,6 +54,10 @@ export function DailyWelcomeModal({
     return !profile.hasSeenWelcome;
   });
 
+  // Never blocks modal opening — fetches daily_brief asynchronously when open in returning mode
+  const ambient = useAmbientInsights(isOpen && !isWelcomeMode ? ['daily_brief'] : undefined);
+  const liveBrief = extractDailyBriefSlot(ambient?.slots.daily_brief);
+
   useEffect(() => {
     if (isOpen) {
       const profile = profileEngine.getProfile(userId, fallbackUser);
@@ -82,13 +87,13 @@ export function DailyWelcomeModal({
 
   const profile = profileEngine.getProfile(userId, fallbackUser);
   const prefs = preferencesEngine.getPreferences(userId);
-  const personality = prefs.aiBroPersonality || 'bestie';
+  const personality = ambient?.personality || prefs.aiBroPersonality || 'bestie';
 
   // Fetch state data
   const streak = streakEngine.getStreak(userId);
   const list = financeEngine.getTransactionsForCycle(userId);
-  const goals = savingsEngine.getGoals(userId).filter(g => !g.archived);
-  const subs = subscriptionEngine.getSubscriptions(userId).filter(s => s.status === 'active');
+  const goals = savingsEngine.getGoals(userId).filter((g) => !g.archived);
+  const subs = subscriptionEngine.getSubscriptions(userId).filter((s) => s.status === 'active');
   const xpState = xpEngine.getXPState(userId);
 
   // Time & Date details
@@ -167,8 +172,6 @@ export function DailyWelcomeModal({
     heroGreeting = `New Record Streak`;
   }
 
-
-
   const bakeryTaglines = [
     "Freshly baked for today.",
     "Today's slice of progress.",
@@ -182,7 +185,7 @@ export function DailyWelcomeModal({
   }
   const selectedTagline = isBirthday
     ? "IT'S YOUR SPECIAL DAY — TAKE A MOMENT TO CELEBRATE! 🍰"
-    : bakeryTaglines[dayIndex % bakeryTaglines.length];
+    : liveBrief?.tagline || bakeryTaglines[dayIndex % bakeryTaglines.length];
 
   let activeGoal = null;
   if (goals.length > 0) {
@@ -195,86 +198,54 @@ export function DailyWelcomeModal({
 
   const { safeSpendAmount: safeSpend } = dailyBudget(userId, remainingCash);
 
-  const expenses = list.filter(t => t.type === 'expense');
+  const expenses = list.filter((t) => t.type === 'expense');
   const totalSpent = expenses.reduce((acc, t) => acc + t.amount, 0);
   const allowance = user?.monthlyAllowance || 0;
 
-  let weatherForecast: { icon: any; title: string; desc: string; color: string } | null = null;
+  let weatherForecast: { icon: typeof Sun; title: string; desc: string; color: string } | null = null;
   if (allowance > 0 && list.length > 0) {
     const pctSpent = (totalSpent / allowance) * 100;
     if (pctSpent <= 50) {
       weatherForecast = {
         icon: Sun,
         title: "☀️ Sunny",
-        desc: "You're comfortably within budget.",
+        desc: liveBrief?.forecastDesc || "You're comfortably within budget.",
         color: "text-amber-400 border-amber-500/20 bg-amber-500/10"
       };
     } else if (pctSpent <= 80) {
       weatherForecast = {
         icon: CloudSun,
         title: "⛅ Partly Cloudy",
-        desc: "Watch discretionary spending.",
+        desc: liveBrief?.forecastDesc || "Watch discretionary spending.",
         color: "text-sky-400 border-sky-500/20 bg-sky-500/10"
       };
     } else if (pctSpent <= 100) {
       weatherForecast = {
         icon: CloudRain,
         title: "🌧️ Rain Ahead",
-        desc: "You're approaching your budget.",
+        desc: liveBrief?.forecastDesc || "You're approaching your budget.",
         color: "text-orange-400 border-orange-500/20 bg-orange-500/10"
       };
     } else {
       weatherForecast = {
         icon: CloudLightning,
         title: "⛈️ Storm Warning",
-        desc: "Today's spending is unusually high.",
+        desc: liveBrief?.forecastDesc || "Today's spending is unusually high.",
         color: "text-rose-400 border-rose-500/20 bg-rose-500/10"
       };
     }
   }
 
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayDateStr = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
-  const yesterdayTxns = list.filter(t => t.date === yesterdayDateStr);
-  const yesterdaySpent = yesterdayTxns.filter(t => t.type === 'expense').reduce((acc, t) => acc + t.amount, 0);
+  const isAiOffline = Boolean(
+    ambient && !ambient.statusLoading && (!ambient.status || !ambient.status.configured || !ambient.status.enabled)
+  );
 
-  const signOffs = [
-    "— AI Bro 🍞 Bake smart.",
-    "— AI Bro 💜 See you next session.",
-    "— AI Bro ⚡ Keep stacking.",
-    "— AI Bro 💅 Stay locked in."
-  ];
-  const selectedSignOff = signOffs[dayIndex % signOffs.length];
+  const selectedSignOff = liveBrief?.signOff || '— AI Bro 🍞';
+  const fallbackReflection = isBirthday
+    ? `🎂 Happy Birthday ${displayName}! 🎉 Wishing you an incredible year ahead!`
+    : getStreakMessage(streakContext);
 
-  let aiBroReflection = "";
-  if (isBirthday) {
-    aiBroReflection = `🎂 Happy Birthday ${displayName}! 🎉 Today is all about you! AI Bro & BreadBuddy wish you an incredible year ahead filled with happiness, good vibes, and big savings Ws! 🎂✨`;
-  } else if (
-    streakContext === 'milestone_3' ||
-    streakContext === 'milestone_7' ||
-    streakContext === 'milestone_14' ||
-    streakContext === 'milestone_30' ||
-    streakContext === 'milestone_50' ||
-    streakContext === 'milestone_100' ||
-    streakContext === 'milestone_365' ||
-    streakContext === 'personal_best' ||
-    streakContext === 'comeback' ||
-    streakContext === 'first_day'
-  ) {
-    aiBroReflection = getStreakMessage(streakContext);
-  } else if (yesterdayTxns.length > 0 && yesterdaySpent <= safeSpend) {
-    aiBroReflection = `Yesterday you stayed under your Safe Spend. Nice work! ${getStreakMessage(streakContext)}`;
-  } else if (list.filter(t => t.type === 'income').length > 0 && now.getTime() - new Date(list.filter(t => t.type === 'income')[0].created_at).getTime() < 24 * 60 * 60 * 1000) {
-    aiBroReflection = `Your recent income gives you more flexibility. ${getStreakMessage(streakContext)}`;
-  } else if (activeGoal && (activeGoal.current_amount / Math.max(activeGoal.target_amount || 1, 1)) >= 0.8) {
-    const remaining = activeGoal.target_amount - activeGoal.current_amount;
-    aiBroReflection = `You're getting closer to your ${activeGoal.title} goal. Only ${currency}${remaining.toLocaleString('en-IN')} left! ${getStreakMessage(streakContext)}`;
-  } else {
-    aiBroReflection = getStreakMessage(streakContext);
-  }
-
-  const completedGoals = goals.filter(g => g.current_amount >= g.target_amount);
+  const completedGoals = goals.filter((g) => g.current_amount >= g.target_amount);
 
   return (
     <Modal
@@ -285,11 +256,7 @@ export function DailyWelcomeModal({
       style={{ maxHeight: 'min(85vh, 640px)' } as React.CSSProperties}
     >
       {isWelcomeMode ? (
-        /* ─────────────────────────────────────────
-           🌱 EXPERIENCE 1: Welcome to BreadBuddy
-           ───────────────────────────────────────── */
         <>
-          {/* Fixed Header */}
           <motion.div
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
@@ -307,7 +274,6 @@ export function DailyWelcomeModal({
             </p>
           </motion.div>
 
-          {/* Scrollable Content */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -320,7 +286,7 @@ export function DailyWelcomeModal({
               WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 6%, black 94%, transparent 100%)',
             } as React.CSSProperties}
           >
-            <button 
+            <button
               onClick={() => { handleCloseWelcome(); onEditAllowance(); }}
               className="w-full flex items-center gap-4 p-4 rounded-bb-sm bg-white/[0.02] border-2 border-bb-border hover:border-bb-lime transition-all text-left outline-none group cursor-pointer"
             >
@@ -334,7 +300,7 @@ export function DailyWelcomeModal({
               <ArrowRight size={16} className="text-bb-text-muted group-hover:translate-x-0.5 transition-transform" />
             </button>
 
-            <button 
+            <button
               onClick={() => { handleCloseWelcome(); onAddTransaction(); }}
               className="w-full flex items-center gap-4 p-4 rounded-bb-sm bg-white/[0.02] border-2 border-bb-border hover:border-bb-violet transition-all text-left outline-none group cursor-pointer"
             >
@@ -348,7 +314,7 @@ export function DailyWelcomeModal({
               <ArrowRight size={16} className="text-bb-text-muted group-hover:translate-x-0.5 transition-transform" />
             </button>
 
-            <button 
+            <button
               onClick={() => { handleCloseWelcome(); onOpenGoals(); }}
               className="w-full flex items-center gap-4 p-4 rounded-bb-sm bg-white/[0.02] border-2 border-bb-border hover:border-bb-coral transition-all text-left outline-none group cursor-pointer"
             >
@@ -363,7 +329,6 @@ export function DailyWelcomeModal({
             </button>
           </motion.div>
 
-          {/* Fixed Footer */}
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
@@ -380,11 +345,7 @@ export function DailyWelcomeModal({
           </motion.div>
         </>
       ) : (
-        /* ─────────────────────────────────────────
-           🍞 EXPERIENCE 2: Returning User Daily Bread
-           ───────────────────────────────────────── */
         <>
-          {/* Fixed Header */}
           <motion.div
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
@@ -402,7 +363,6 @@ export function DailyWelcomeModal({
             </p>
           </motion.div>
 
-          {/* Scrollable Content */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -415,7 +375,6 @@ export function DailyWelcomeModal({
               WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 6%, black 94%, transparent 100%)',
             } as React.CSSProperties}
           >
-            {/* Streak & XP row */}
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3.5 rounded-bb-sm bg-white/[0.02] border-2 border-bb-border flex flex-col items-center justify-center text-center">
                 <div className="w-8 h-8 rounded-bb-xs bg-bb-coral/10 border border-bb-coral/30 flex items-center justify-center text-bb-coral shrink-0 mb-1.5">
@@ -439,7 +398,7 @@ export function DailyWelcomeModal({
             {allowance > 0 && (
               <div className="p-3.5 rounded-bb-sm bg-white/[0.02] border-2 border-bb-border flex items-center justify-between">
                 <div>
-                  <p className="text-[9px] text-bb-text-muted font-black uppercase tracking-wider font-mono">Today's Safe Spend</p>
+                  <p className="text-[9px] text-bb-text-muted font-black uppercase tracking-wider font-mono">Today&apos;s Safe Spend</p>
                   <p className="text-xs font-semibold text-white/70 mt-1">
                     Spend comfortably up to{' '}
                     <span className="text-sm font-black text-bb-lime font-mono">
@@ -486,10 +445,9 @@ export function DailyWelcomeModal({
             )}
 
             {subs.length > 0 && (() => {
-              const nearest = subs.map(s => {
-                const daysLeft = getDaysUntilDue(s);
-                return { sub: s, daysLeft };
-              }).sort((a, b) => a.daysLeft - b.daysLeft)[0];
+              const nearest = subs
+                .map((s) => ({ sub: s, daysLeft: getDaysUntilDue(s) }))
+                .sort((a, b) => a.daysLeft - b.daysLeft)[0];
 
               if (!nearest) return null;
 
@@ -530,22 +488,54 @@ export function DailyWelcomeModal({
               </div>
             )}
 
-            {/* AI Bro Reflection */}
+            {/* AI Bro Daily Brief Reflection */}
             <div className="p-3.5 rounded-bb-sm bg-white/[0.01] border-2 border-bb-border border-l-4 border-l-bb-violet flex flex-col gap-1.5">
-              <div className="flex items-center gap-1 text-[9px] font-mono text-white/30 uppercase font-bold select-none">
-                <Sparkles size={10} className="text-bb-violet" />
-                AI Bro
+              <div className="flex items-center justify-between text-[9px] font-mono text-white/40 uppercase font-bold select-none">
+                <span className="flex items-center gap-1">
+                  <Sparkles size={10} className="text-bb-violet" />
+                  AI Bro {liveBrief?.reflection ? '• Live Brief' : ''}
+                </span>
               </div>
-              <p className="text-xs font-bold text-white/90 leading-relaxed">
-                "{aiBroReflection}"
-              </p>
-              <p className="text-[8px] font-mono text-white/40 text-right font-semibold select-none">
-                {selectedSignOff}
-              </p>
+              {liveBrief?.reflection ? (
+                <>
+                  <p className="text-xs font-bold text-white/90 leading-relaxed">
+                    &ldquo;{liveBrief.reflection}&rdquo;
+                  </p>
+                  <p className="text-[8px] font-mono text-white/40 text-right font-semibold select-none">
+                    {selectedSignOff}
+                  </p>
+                </>
+              ) : ambient?.consentRequired ? (
+                <p className="text-xs font-semibold text-bb-text-secondary leading-relaxed">
+                  {fallbackReflection}{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCloseBread();
+                      ambient.openConsentModal();
+                    }}
+                    className="text-bb-lime font-mono underline cursor-pointer"
+                  >
+                    Enable AI Bro for daily AI briefs
+                  </button>
+                </p>
+              ) : isAiOffline ? (
+                <p className="text-xs font-semibold text-bb-text-secondary leading-relaxed">
+                  {fallbackReflection}
+                </p>
+              ) : (
+                <>
+                  <p className="text-xs font-bold text-white/90 leading-relaxed">
+                    &ldquo;{fallbackReflection}&rdquo;
+                  </p>
+                  <p className="text-[8px] font-mono text-white/40 text-right font-semibold select-none">
+                    {selectedSignOff}
+                  </p>
+                </>
+              )}
             </div>
           </motion.div>
 
-          {/* Fixed Footer */}
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}

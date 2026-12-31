@@ -14,6 +14,7 @@ import {
 } from '../ledger';
 import { db } from '../db/database';
 import { authMiddleware, AuthedRequest } from '../middleware/auth';
+import { invalidateUserAmbient } from '../ai/agents/insightAgent';
 
 const router = Router();
 
@@ -46,6 +47,11 @@ router.post('/', (req: AuthedRequest, res) => {
   const emoji = Object.hasOwn(categoryEmojis, category) ? categoryEmojis[category] : '✨';
   const entry = newExpense(id, amount, category, note || category, emoji);
   db.transaction(() => put(id, ledgerKey(id), JSON.stringify([entry, ...entries(id)]))).immediate();
+  try {
+    invalidateUserAmbient(id);
+  } catch {
+    /* non-fatal ambient cache invalidation */
+  }
   res.json({ ...entry, note });
 });
 
@@ -93,6 +99,11 @@ router.delete('/:id', (req: AuthedRequest, res) => {
     .immediate();
   if (result === 409) return res.status(result).json({ error: 'Linked savings contribution.' });
   if (result === 404) return res.status(result).json({ error: 'Expense not found.' });
+  try {
+    invalidateUserAmbient(id);
+  } catch {
+    /* non-fatal ambient cache invalidation */
+  }
   res.json({ ok: true });
 });
 

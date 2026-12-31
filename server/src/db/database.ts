@@ -9,6 +9,7 @@
 import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
+import { initAiSchema } from '../ai/schema';
 
 const DB_PATH = process.env.DATABASE_PATH || path.join(__dirname, '../../data/breadbuddy.db');
 const dataDir = path.dirname(DB_PATH);
@@ -144,6 +145,9 @@ export function initSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_expenses_user_month ON expenses(user_id, month);
     CREATE INDEX IF NOT EXISTS idx_reviews_ip_created ON reviews(ip_hash, created_at);
   `);
+
+  // Initialize AI Bro tables (conversations, messages, memories, ambient, actions, usage, settings)
+  initAiSchema(db);
 }
 
 initSchema();

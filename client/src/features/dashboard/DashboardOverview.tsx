@@ -1,12 +1,13 @@
 import { motion } from 'framer-motion';
 import { useState, useEffect } from 'react';
-import { Edit3, Plus, ShieldAlert, Calendar, Heart, MessageSquare } from 'lucide-react';
+import { Edit3, Plus, ShieldAlert, Calendar, Heart, MessageSquare, ShieldCheck, WifiOff, Loader2 } from 'lucide-react';
 import { User, Summary } from '../../lib/types';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { StatBlock } from '../../components/ui/StatBlock';
 import { SpendingBreakdown } from './components/SpendingBreakdown';
 import { Badge } from '../../components/ui/Badge';
+import { AiPulseIndicator, LiveStatus } from '../../components/ui/AiPulseIndicator';
 import { TransactionModal } from '../transaction/TransactionModal';
 import { financeEngine } from '../../lib/financeEngine';
 import { subscriptionEngine, getDaysUntilDue } from '../../lib/subscriptionEngine';
@@ -15,6 +16,11 @@ import { profileEngine } from '../../lib/profileEngine';
 import { settingsEngine } from '../../lib/settingsEngine';
 import { formatCurrency } from '../../utils/currencyUtils';
 import { isBirthdayToday } from '../../utils/dateUtils';
+import {
+  extractGreetingSlot,
+  extractTextSlot,
+  useAmbientInsights,
+} from '../../hooks/useAmbientInsights';
 
 // Import sub-widgets
 import { BudgetRing } from './components/BudgetRing';
@@ -44,54 +50,103 @@ interface AIInsightProps {
 }
 
 function AIInsight({ userId, allowance }: AIInsightProps) {
+  const ambient = useAmbientInsights(['companion_insight']);
+  const liveInsight = extractTextSlot(ambient?.slots.companion_insight);
   const transactions = financeEngine.getTransactionsForCycle(userId);
-  const expenses = transactions.filter((t) => t.type === 'expense');
-  const spent = expenses.reduce((acc, t) => acc + t.amount, 0);
-  const pct = allowance > 0 ? Math.round((spent / allowance) * 100) : 0;
-
-  const getInsightText = () => {
-    if (allowance <= 0) {
-      return "Set your monthly allowance to enable spending pace tracking.";
-    }
-    if (transactions.length === 0) {
-      return "Log your first transaction to begin receiving customized financial companion insights.";
-    }
-    if (pct <= 25) {
-      return `You've used ${pct}% of your monthly allowance. Excellent pacing, your savings are well on track!`;
-    }
-    if (pct <= 70) {
-      return `You've used ${pct}% of your monthly allowance. Pacing is steady and healthy.`;
-    }
-    return `You've used ${pct}% of your monthly allowance. We recommend slowing down your spending for the rest of the cycle.`;
-  };
+  const isOffline = Boolean(
+    ambient && !ambient.statusLoading && (!ambient.status || !ambient.status.configured || !ambient.status.enabled)
+  );
 
   return (
     <Card accent="violet" glassy className="p-5 flex flex-col h-full">
-      <div className="flex justify-between items-center mb-3 select-none shrink-0">
+      <div className="flex justify-between items-center mb-3 select-none shrink-0 gap-2">
         <h3 className="text-xs font-bold text-bb-text-primary uppercase tracking-wider font-mono flex items-center gap-1.5">
           <MessageSquare className="text-bb-lime" size={14} />
           <span>AI Companion Insight</span>
         </h3>
-        <Badge variant="violet" size="sm">Active</Badge>
+        {liveInsight ? (
+          <LiveStatus isUpdating={Boolean(ambient?.loadingSlots)} />
+        ) : ambient?.consentRequired ? (
+          <Badge variant="violet" size="sm">Opt-In</Badge>
+        ) : isOffline ? (
+          <Badge variant="coral" size="sm">Offline</Badge>
+        ) : (
+          <Badge variant="violet" size="sm">AI Bro</Badge>
+        )}
       </div>
-      <div className="flex-1 flex items-center justify-center py-2">
-        <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans text-center italic max-w-[90%]">
-          {getInsightText()}
-        </p>
+
+      <div className="flex-1 flex flex-col items-center justify-center py-2 text-center gap-3">
+        {allowance <= 0 ? (
+          <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans max-w-[90%]">
+            Set your monthly allowance to enable spending pace tracking.
+          </p>
+        ) : ambient?.consentRequired ? (
+          <>
+            <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans max-w-[92%]">
+              Enable AI Bro for personalized insights on your spending pace.
+            </p>
+            <Button size="sm" variant="primary" onClick={() => ambient.openConsentModal()}>
+              Enable AI Bro
+            </Button>
+          </>
+        ) : isOffline ? (
+          <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans max-w-[92%] flex items-center gap-1.5">
+            <WifiOff size={13} className="text-bb-coral shrink-0" />
+            <span>AI Bro is temporarily unavailable. Try again in a moment.</span>
+          </p>
+        ) : ambient?.ambientDisabledByUser ? (
+          <p className="text-xs text-bb-text-muted font-semibold leading-relaxed font-sans max-w-[92%]">
+            Ambient insights are turned off in Settings &rarr; AI Bro &amp; Privacy.
+          </p>
+        ) : liveInsight ? (
+          <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans italic max-w-[92%]">
+            &ldquo;{liveInsight}&rdquo;
+          </p>
+        ) : ambient?.loadingSlots || ambient?.statusLoading ? (
+          <p className="text-xs text-bb-text-muted font-mono flex items-center gap-1.5">
+            <Loader2 size={13} className="animate-spin text-bb-violet" />
+            <span>Baking your insight…</span>
+          </p>
+        ) : transactions.length === 0 ? (
+          <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans max-w-[90%]">
+            Log your first transaction to receive tailored AI Companion insights.
+          </p>
+        ) : (
+          <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans max-w-[92%]">
+            AI Bro is warming up your latest cycle insight.
+          </p>
+        )}
       </div>
     </Card>
   );
 }
 
-export function DashboardOverview({ user, summary, loading: _loading, onRefresh, onUpdateUser, onNavigateTab, shortcut, onShortcutHandled }: DashboardOverviewProps) {
+export function DashboardOverview({
+  user,
+  summary,
+  loading: _loading,
+  onRefresh,
+  onUpdateUser,
+  onNavigateTab,
+  shortcut,
+  onShortcutHandled,
+}: DashboardOverviewProps) {
   const [isAllowanceModalOpen, setIsAllowanceModalOpen] = useState(false);
   const [isAddExpenseModalOpen, setIsAddExpenseModalOpen] = useState(false);
+
+  const ambient = useAmbientInsights([
+    'dashboard_greeting',
+    'companion_insight',
+    'daily_motivation',
+  ]);
+
   useEffect(() => {
     if (!shortcut) return;
     if (shortcut === 'expense') setIsAddExpenseModalOpen(true);
     else setIsAllowanceModalOpen(true);
     onShortcutHandled?.();
   }, [shortcut, onShortcutHandled]);
+
   const [isSubHubOpen, setIsSubHubOpen] = useState(false);
   const [settings, setSettings] = useState(() => settingsEngine.getSettings(user.id));
 
@@ -109,29 +164,28 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
   const currencySymbol = summary ? summary.currency : '₹';
 
   const subsTotal = subscriptionEngine.getMonthlyTotal(user.id);
-  const activeSubs = subscriptionEngine.getSubscriptions(user.id).filter(s => s.status === 'active');
+  const activeSubs = subscriptionEngine.getSubscriptions(user.id).filter((s) => s.status === 'active');
 
-  const quotes = [
-    "Finance is important, bestie.",
-    "Small habits build big wealth. Future You is cheering!",
-    "Future You says thank you for keeping track today.",
-    "Every expense tells a story. Let's make it a bestseller.",
-    "Tiny savings today become big dreams tomorrow.",
-    "Progress beats perfection. Keep logging, keep growing!",
-    "Consistency wins the game. You're building healthy money habits.",
-  ];
-  const todayQuote = quotes[new Date().getDate() % quotes.length];
   const prefs = preferencesEngine.getPreferences(user.id);
+  const activePersonality = ambient?.personality || prefs.aiBroPersonality || 'bestie';
   const nameToHighlight = user.name || 'bestie';
-  const companionGreeting = preferencesEngine.getPersonalityGreeting(nameToHighlight, prefs.aiBroPersonality);
+  const companionGreeting = preferencesEngine.getPersonalityGreeting(nameToHighlight, activePersonality);
   const greetingParts = companionGreeting.title.split(nameToHighlight);
 
-  const visibleWidgets = settings.dashboardLayout.filter(widget => widget.visible);
-  const overviewIndex = visibleWidgets.findIndex(widget => widget.id === 'overview');
+  const liveGreeting = extractGreetingSlot(ambient?.slots.dashboard_greeting);
+  const liveMotivation = extractTextSlot(ambient?.slots.daily_motivation);
+  const isAiOffline = Boolean(
+    ambient && !ambient.statusLoading && (!ambient.status || !ambient.status.configured || !ambient.status.enabled)
+  );
+
+  const visibleWidgets = settings.dashboardLayout.filter((widget) => widget.visible);
+  const overviewIndex = visibleWidgets.findIndex((widget) => widget.id === 'overview');
   if (overviewIndex >= 0) {
-    const savingsIndex = visibleWidgets.findIndex(widget => widget.id === 'goals');
+    const savingsIndex = visibleWidgets.findIndex((widget) => widget.id === 'goals');
     visibleWidgets.splice(savingsIndex < 0 ? overviewIndex + 1 : savingsIndex, 0, {
-      id: 'weekly-spending', name: 'Spending breakdown', visible: true,
+      id: 'weekly-spending',
+      name: 'Spending breakdown',
+      visible: true,
     });
   }
 
@@ -152,20 +206,20 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
             )}
           </h1>
           <p className="text-xs text-bb-text-secondary mt-1.5 font-semibold">
-            {companionGreeting.subtitle}
+            {liveGreeting?.subtitle || companionGreeting.subtitle}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button 
-            size="sm" 
-            variant="secondary" 
+          <Button
+            size="sm"
+            variant="secondary"
             onClick={() => setIsAllowanceModalOpen(true)}
             leftIcon={<Edit3 size={12} />}
           >
             Edit Allowance
           </Button>
-          <Button 
-            size="sm" 
+          <Button
+            size="sm"
             variant="primary"
             onClick={() => setIsAddExpenseModalOpen(true)}
             leftIcon={<Plus size={12} />}
@@ -174,6 +228,27 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
           </Button>
         </div>
       </div>
+
+      {/* Non-intrusive AI Consent Opt-In Banner */}
+      {ambient?.consentRequired && (
+        <div className="p-3.5 rounded-bb-sm bg-bb-surface border-2 border-bb-violet/70 shadow-[3px_3px_0px_0px_#000] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ShieldCheck size={16} className="text-bb-violet shrink-0" />
+            <p className="text-xs text-bb-text-secondary font-semibold leading-snug">
+              <span className="text-bb-text-primary font-bold">Enable AI Bro?</span>{' '}
+              Turn on AI Bro for personalized Money Story, smart spending tips, and chat or voice help.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => ambient.openConsentModal()}
+            className="shrink-0 self-start sm:self-center"
+          >
+            Enable AI Bro
+          </Button>
+        </div>
+      )}
 
       {/* Birthday Banner if today is user's birthday */}
       {isBirthdayToday(profileEngine.getProfile(user.id, user).birthday) && (
@@ -185,7 +260,7 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
                 HAPPY BIRTHDAY, <span className="text-bb-lime uppercase">{user.name || 'BESTIE'}</span>! 🎉
               </div>
               <p className="text-xs text-white/80 font-medium">
-                BreadBuddy & AI Bro wish you an amazing day full of joy, cake & extra savings! 🎂✨
+                BreadBuddy &amp; AI Bro wish you an amazing day full of joy, cake &amp; extra savings! 🎂✨
               </p>
             </div>
           </div>
@@ -221,7 +296,7 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
                         <StatBlock
                           label="Remaining Pocket Cash"
                           value={summary ? formatCurrency(remainingPocketCash, currencySymbol) : '...'}
-                          sub={isOverBudget ? "Over budget limit" : undefined}
+                          sub={isOverBudget ? 'Over budget limit' : undefined}
                           accent={isOverBudget ? 'coral' : 'violet'}
                           size="xl"
                           valueClassName={isOverBudget ? undefined : 'gradient-text'}
@@ -258,7 +333,12 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
                 {/* Right Column: Safe Spend & Health */}
                 <div className="space-y-6 flex flex-col justify-between">
                   <FinancialHealth userId={user.id} allowance={summary?.allowance ?? user.monthlyAllowance} />
-                  <TodaySafeSpend userId={user.id} allowance={summary?.allowance ?? user.monthlyAllowance} remainingCash={remainingPocketCash} currency={currencySymbol} />
+                  <TodaySafeSpend
+                    userId={user.id}
+                    allowance={summary?.allowance ?? user.monthlyAllowance}
+                    remainingCash={remainingPocketCash}
+                    currency={currencySymbol}
+                  />
                 </div>
               </div>
             );
@@ -271,7 +351,11 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
           case 'goals':
             return (
               <div key="goals" className="grid grid-cols-1 gap-6">
-                <SavingsSnapshot currency={currencySymbol} onViewGoals={() => onNavigateTab?.('goals')} userId={user.id} />
+                <SavingsSnapshot
+                  currency={currencySymbol}
+                  onViewGoals={() => onNavigateTab?.('goals')}
+                  userId={user.id}
+                />
               </div>
             );
 
@@ -297,7 +381,9 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
                     <div className="flex justify-between items-center py-2 select-none">
                       <div>
                         <p className="text-label text-bb-text-muted">Estimated Monthly Cost</p>
-                        <p className="text-stat-sm font-mono font-black text-bb-coral mt-1">{formatCurrency(subsTotal, currencySymbol)}</p>
+                        <p className="text-stat-sm font-mono font-black text-bb-coral mt-1">
+                          {formatCurrency(subsTotal, currencySymbol)}
+                        </p>
                       </div>
                       <div className="text-right">
                         <p className="text-label text-bb-text-muted">Upcoming Renewals</p>
@@ -318,13 +404,17 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
                           return sorted.slice(0, 2).map((s) => {
                             const daysLeft = getDaysUntilDue(s);
                             return (
-                              <div key={s.id} className="flex justify-between items-center p-2 rounded-xl bg-white/[0.02] border border-white/5 text-xs shadow-xs">
+                              <div
+                                key={s.id}
+                                className="flex justify-between items-center p-2 rounded-xl bg-white/[0.02] border border-white/5 text-xs shadow-xs"
+                              >
                                 <span className="flex items-center gap-1.5 font-bold text-bb-text-primary">
                                   <span>{s.emoji}</span>
                                   <span>{s.name}</span>
                                 </span>
                                 <span className="font-mono text-bb-text-secondary font-bold">
-                                  {currencySymbol}{s.amount || s.cost} ({daysLeft === 0 ? 'due today' : `in ${daysLeft}d`})
+                                  {currencySymbol}
+                                  {s.amount || s.cost} ({daysLeft === 0 ? 'due today' : `in ${daysLeft}d`})
                                 </span>
                               </div>
                             );
@@ -339,16 +429,54 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
                   </div>
                 </Card>
 
+                {/* Daily Motivation — powered by live ambient slot `daily_motivation` */}
                 <Card accent="violet" className="p-5 flex flex-col justify-center h-full select-none">
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-xl bg-bb-violet text-bb-violet-fg flex items-center justify-center flex-shrink-0 shadow-md shadow-bb-violet/10">
                       <Heart size={18} />
                     </div>
-                    <div className="space-y-0.5">
-                      <p className="text-label text-bb-text-muted">Daily Motivation</p>
-                      <h4 className="text-sm font-display font-extrabold text-bb-text-primary leading-snug">
-                        "{todayQuote}"
-                      </h4>
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="text-label text-bb-text-muted">Daily Motivation</p>
+                        {liveMotivation && (
+                          <AiPulseIndicator
+                            size="sm"
+                            pulse={false}
+                            isUpdating={Boolean(ambient?.loadingSlots)}
+                          />
+                        )}
+                      </div>
+                      {liveMotivation ? (
+                        <h4 className="text-sm font-display font-extrabold text-bb-text-primary leading-snug">
+                          &ldquo;{liveMotivation}&rdquo;
+                        </h4>
+                      ) : ambient?.consentRequired ? (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <p className="text-xs text-bb-text-secondary font-semibold">
+                            Enable AI Bro for daily personalized motivation.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => ambient.openConsentModal()}
+                            className="text-[11px] font-mono font-bold text-bb-lime hover:underline cursor-pointer"
+                          >
+                            Enable &rarr;
+                          </button>
+                        </div>
+                      ) : isAiOffline ? (
+                        <p className="text-xs text-bb-text-secondary font-semibold leading-snug">
+                          AI Bro is temporarily unavailable right now.
+                        </p>
+                      ) : ambient?.ambientDisabledByUser ? (
+                        <p className="text-xs text-bb-text-muted font-semibold leading-snug">
+                          Ambient insights are turned off in Settings.
+                        </p>
+                      ) : (
+                        <p className="text-xs text-bb-text-muted font-mono flex items-center gap-1.5">
+                          <Loader2 size={12} className="animate-spin text-bb-violet" />
+                          <span>Loading today&apos;s motivation…</span>
+                        </p>
+                      )}
                     </div>
                   </div>
                 </Card>
@@ -407,7 +535,6 @@ export function DashboardOverview({ user, summary, loading: _loading, onRefresh,
         currency={currencySymbol}
         onSuccess={onRefresh}
       />
-
     </div>
   );
 }

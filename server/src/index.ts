@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -9,11 +10,14 @@ import './db/database';
 import authRoutes from './routes/auth';
 import expenseRoutes, { EXPENSE_CATEGORIES } from './routes/expenses';
 import chatRoutes from './routes/chat';
+import aiRoutes from './routes/ai';
 import fidgetRoutes from './routes/fidget';
 import goalsRoutes from './routes/goals';
 import kvRoutes from './routes/kv';
 import onboardingRoutes from './routes/onboarding';
 import reviewRoutes from './routes/reviews';
+import { attachLiveVoiceWebSocket } from './ai/liveVoiceBridge';
+import { pruneAllExpiredAiData } from './ai/agents/contextAgent';
 import path from 'path';
 
 migrateLedger.immediate();
@@ -56,6 +60,8 @@ app.use(
 );
 
 app.use(cors({ origin: CORS_ORIGINS.length === 1 ? CORS_ORIGINS[0] : CORS_ORIGINS, credentials: true }));
+// Allow larger JSON payloads strictly for base64 voice dictation uploads (max 10MB decoded audio -> ~14MB base64)
+app.use('/api/ai/voice/transcribe', express.json({ limit: '15mb' }));
 app.use(express.json({ limit: '6mb' }));
 
 // Global rate limiter — 120 requests per minute per IP across all /api routes.
@@ -109,6 +115,7 @@ const reviewLimiter = rateLimit({
 app.use('/api/auth', authRoutes);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/ai', aiRoutes);
 app.use('/api/fidget', fidgetRoutes);
 app.use('/api/goals', goalsRoutes);
 app.use('/api/kv', kvRoutes);
@@ -135,11 +142,20 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
   res.status(500).json({error:'Unable to complete request.'});
 });
 
+export function createHttpServer(): http.Server {
+  const server = http.createServer(app);
+  attachLiveVoiceWebSocket(server);
+  return server;
+}
+
 if (require.main === module) {
   const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
-  app.listen(PORT, host, () => {
+  const httpServer = createHttpServer();
+  httpServer.listen(PORT, host, () => {
     settleAll();
-    setInterval(settleAll,60_000).unref();
+    pruneAllExpiredAiData();
+    setInterval(settleAll, 60_000).unref();
+    setInterval(pruneAllExpiredAiData, 60 * 60 * 1000).unref();
     console.log(`BreadBuddy listening on http://${host}:${PORT}`);
   }).on('error', (error) => {
     console.error('Could not start BreadBuddy:', error.message);
