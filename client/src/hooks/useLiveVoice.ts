@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { aiClient, AiPendingAction, MutationHint, Personality } from '../lib/aiClient';
 import { getToken } from '../lib/auth';
 import { AI_MUTATED_EVENT } from './useAmbientInsights';
+import {
+  buildConversationTimeline,
+  buildLiveVoiceTimeline,
+  TimelineMessage,
+} from '../features/chat/timeline';
 
 export type LiveVoiceStatus =
   | 'idle'
@@ -19,6 +24,7 @@ export interface LiveTranscriptItem {
   text: string;
   final: boolean;
   timestamp: string;
+  seq?: number;
 }
 
 export interface LiveVoiceSessionMeta {
@@ -30,7 +36,17 @@ export interface LiveVoiceSessionMeta {
 
 const WORKLET_PROCESSOR_CODE = `
 class Pcm16CaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.muted = false;
+    this.port.onmessage = (event) => {
+      if (event.data && event.data.type === 'set_muted') {
+        this.muted = Boolean(event.data.muted);
+      }
+    };
+  }
   process(inputs) {
+    if (this.muted) return true;
     const input = inputs[0];
     if (input && input[0] && input[0].length > 0) {
       this.port.postMessage(new Float32Array(input[0]));
@@ -40,6 +56,11 @@ class Pcm16CaptureProcessor extends AudioWorkletProcessor {
 }
 registerProcessor('bb-pcm16-capture', Pcm16CaptureProcessor);
 `;
+
+const UNMUTE_DRAIN_MS = 140;
+const BARGE_IN_RMS_THRESHOLD = 0.055;
+const BARGE_IN_REQUIRED_FRAMES = 2;
+const INTERRUPT_SUPPRESS_MS = 900;
 
 function downsampleTo16kPcm16(input: Float32Array, inputSampleRate: number): Int16Array {
   const targetRate = 16000;
@@ -101,26 +122,56 @@ function base64ToFloat32FromPcm16(base64: string): Float32Array {
 }
 
 export interface StartLiveCallOptions {
+  switching?: boolean;
   personality: Personality;
   conversationId?: string;
+  initialMessages?: TimelineMessage[];
+  initialActions?: AiPendingAction[];
 }
 
 export function useLiveVoice() {
   const [status, setStatus] = useState<LiveVoiceStatus>('idle');
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [requestedTone, requestTone] = useState<Personality | null>(null);
   const [sessionMeta, setSessionMeta] = useState<LiveVoiceSessionMeta | null>(null);
   const [transcripts, setTranscripts] = useState<LiveTranscriptItem[]>([]);
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [pendingActions, setPendingActions] = useState<AiPendingAction[]>([]);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [inputLevel, setInputLevel] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const mutedRef = useRef(false);
+  const statusRef = useRef<LiveVoiceStatus>('idle');
+  const activeToolRef = useRef<string | null>(null);
+  const busyActionIdRef = useRef<string | null>(null);
+  const pendingActionsRef = useRef<AiPendingAction[]>([]);
+  const timelineSeqRef = useRef(0);
+  const actionOrderRef = useRef<Record<string, number>>({});
+  const unmuteReadyAtRef = useRef(0);
+  const bargeInFramesRef = useRef(0);
+  const suppressPlaybackUntilRef = useRef(0);
   const closingIntentionallyRef = useRef(false);
   const lastOptsRef = useRef<StartLiveCallOptions | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    activeToolRef.current = activeTool;
+  }, [activeTool]);
+
+  useEffect(() => {
+    busyActionIdRef.current = busyActionId;
+  }, [busyActionId]);
+
+  useEffect(() => {
+    pendingActionsRef.current = pendingActions;
+  }, [pendingActions]);
 
   // Capture audio refs
   const captureCtxRef = useRef<AudioContext | null>(null);
@@ -256,6 +307,9 @@ export function useLiveVoice() {
       },
     });
     micStreamRef.current = stream;
+    stream.getAudioTracks().forEach((track) => {
+      track.enabled = !mutedRef.current;
+    });
 
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AudioCtx();
@@ -268,18 +322,39 @@ export function useLiveVoice() {
     const CHUNK_SAMPLES = 1600; // 100ms at 16kHz
 
     const handleFloatChunk = (floatData: Float32Array) => {
-      if (mutedRef.current) {
+      // Strictly discard any frame captured while muted or during post-unmute drain window
+      if (mutedRef.current || performance.now() < unmuteReadyAtRef.current) {
+        pcmBufferRef.current = [];
+        bargeInFramesRef.current = 0;
         setInputLevel(0);
         return;
       }
 
-      // Compute RMS level for orb visualizer
+      // Compute RMS level for orb visualizer & natural voice interruption detection
       let sumSq = 0;
       for (let i = 0; i < floatData.length; i++) {
         sumSq += floatData[i] * floatData[i];
       }
       const rms = Math.sqrt(sumSq / Math.max(1, floatData.length));
       setInputLevel(Math.min(1, rms * 5.5));
+
+      // Natural voice interruption (barge-in): cut AI playback immediately on sustained user speech
+      if ((activeSourcesRef.current.size > 0 || statusRef.current === 'speaking') && !activeToolRef.current) {
+        if (rms >= BARGE_IN_RMS_THRESHOLD) {
+          bargeInFramesRef.current += 1;
+          if (bargeInFramesRef.current >= BARGE_IN_REQUIRED_FRAMES) {
+            bargeInFramesRef.current = 0;
+            flushPlaybackQueue();
+            suppressPlaybackUntilRef.current = performance.now() + INTERRUPT_SUPPRESS_MS;
+            statusRef.current = 'listening';
+            setStatus('listening');
+          }
+        } else {
+          bargeInFramesRef.current = 0;
+        }
+      } else {
+        bargeInFramesRef.current = 0;
+      }
 
       const pcm16 = downsampleTo16kPcm16(floatData, ctx.sampleRate);
       for (let i = 0; i < pcm16.length; i++) {
@@ -305,6 +380,7 @@ export function useLiveVoice() {
         await ctx.audioWorklet.addModule(url);
         const node = new AudioWorkletNode(ctx, 'bb-pcm16-capture');
         workletNodeRef.current = node;
+        node.port.postMessage({ type: 'set_muted', muted: mutedRef.current });
         node.port.onmessage = (event) => {
           if (event.data instanceof Float32Array) {
             handleFloatChunk(event.data);
@@ -333,10 +409,13 @@ export function useLiveVoice() {
     source.connect(scriptNode);
     scriptNode.connect(silentGain);
     silentGain.connect(ctx.destination);
-  }, [sendFrame]);
+  }, [flushPlaybackQueue, sendFrame]);
 
   const upsertTranscript = useCallback((role: 'user' | 'assistant', text: string, final: boolean) => {
     if (!text) return;
+    // Capture sequence synchronously so React 18 batched state updaters preserve exact
+    // arrival order relative to interleaved action_proposed / action_resolved frames.
+    const arrivalSeq = ++timelineSeqRef.current;
     setTranscripts((prev) => {
       const last = prev[prev.length - 1];
       if (last && last.role === role && !last.final) {
@@ -359,6 +438,7 @@ export function useLiveVoice() {
           text: trimmedStart,
           final,
           timestamp: new Date().toISOString(),
+          seq: arrivalSeq,
         },
       ];
     });
@@ -379,6 +459,7 @@ export function useLiveVoice() {
 
       try {
         await startAudioCapture();
+        if (closingIntentionallyRef.current) { stopAudioCapture(); return; }
       } catch (err) {
         stopAudioCapture();
         if (err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
@@ -397,17 +478,21 @@ export function useLiveVoice() {
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) return;
         ws.send(
           JSON.stringify({
             type: 'auth',
             token,
             personality: opts.personality,
+            switching: opts.switching,
             conversationId: opts.conversationId,
+            muted: mutedRef.current,
           })
         );
       };
 
       ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return;
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(String(event.data)) as Record<string, unknown>;
@@ -417,8 +502,16 @@ export function useLiveVoice() {
         const type = String(msg.type || '');
 
         switch (type) {
+          case 'switch_voice':
+            if (['coach','professional','calm','bestie'].includes(String(msg.personality))) {
+              requestTone(msg.personality as Personality);
+            }
+            break;
           case 'ready':
             reconnectAttemptsRef.current = 0;
+            if (typeof msg.conversationId === 'string') {
+              lastOptsRef.current = { ...opts, conversationId: msg.conversationId };
+            }
             setSessionMeta({
               sessionId: String(msg.sessionId || ''),
               conversationId: String(msg.conversationId || opts.conversationId || ''),
@@ -429,6 +522,9 @@ export function useLiveVoice() {
             break;
 
           case 'audio_chunk':
+            if (performance.now() < suppressPlaybackUntilRef.current) {
+              break;
+            }
             if (typeof msg.pcm16Base64 === 'string') {
               enqueuePlaybackPcm16(
                 msg.pcm16Base64,
@@ -450,6 +546,8 @@ export function useLiveVoice() {
             break;
 
           case 'interrupted':
+            suppressPlaybackUntilRef.current = 0;
+            bargeInFramesRef.current = 0;
             flushPlaybackQueue();
             setActiveTool(null);
             setStatus('listening');
@@ -471,9 +569,21 @@ export function useLiveVoice() {
           case 'action_proposed':
             if (msg.action && typeof msg.action === 'object') {
               const action = msg.action as AiPendingAction;
+              if (action.id && actionOrderRef.current[action.id] === undefined) {
+                actionOrderRef.current[action.id] = ++timelineSeqRef.current;
+              }
               setPendingActions((prev) => {
-                const filtered = prev.filter((a) => a.id !== action.id);
-                return [...filtered, action];
+                const idx = prev.findIndex((a) => a.id === action.id);
+                if (idx >= 0) {
+                  const next = [...prev];
+                  next[idx] = {
+                    ...prev[idx],
+                    ...action,
+                    createdAt: prev[idx].createdAt || action.createdAt,
+                  };
+                  return next;
+                }
+                return [...prev, action];
               });
             }
             break;
@@ -481,9 +591,28 @@ export function useLiveVoice() {
           case 'action_resolved':
             if (msg.action && typeof msg.action === 'object') {
               const resolved = msg.action as AiPendingAction;
-              setPendingActions((prev) =>
-                prev.map((a) => (a.id === resolved.id ? { ...a, ...resolved } : a))
-              );
+              if (busyActionIdRef.current === resolved.id) {
+                setBusyActionId(null);
+              }
+              if (resolved.id && actionOrderRef.current[resolved.id] === undefined) {
+                actionOrderRef.current[resolved.id] = ++timelineSeqRef.current;
+              }
+              setPendingActions((prev) => {
+                const idx = prev.findIndex((a) => a.id === resolved.id);
+                if (idx >= 0) {
+                  const next = [...prev];
+                  next[idx] = {
+                    ...prev[idx],
+                    ...resolved,
+                    createdAt: prev[idx].createdAt || resolved.createdAt,
+                  };
+                  return next;
+                }
+                return [...prev, resolved];
+              });
+            }
+            if (typeof msg.error === 'string' && msg.error.trim()) {
+              setError(msg.error.trim());
             }
             if (msg.mutated && typeof msg.mutated === 'object') {
               window.dispatchEvent(
@@ -495,6 +624,7 @@ export function useLiveVoice() {
             break;
 
           case 'error': {
+            setBusyActionId(null);
             const errMsg = typeof msg.message === 'string' ? msg.message : 'Live voice connection error.';
             setError(errMsg);
             const code = typeof msg.code === 'string' ? msg.code : '';
@@ -506,6 +636,7 @@ export function useLiveVoice() {
           }
 
           case 'closed': {
+            setBusyActionId(null);
             closingIntentionallyRef.current = true;
             const reason = typeof msg.reason === 'string' ? msg.reason : '';
             if (reason && reason !== 'client_ended' && reason !== 'normal') {
@@ -521,14 +652,17 @@ export function useLiveVoice() {
       };
 
       ws.onerror = () => {
+        if (wsRef.current !== ws) return;
         if (!closingIntentionallyRef.current) {
           setError('Live voice connection was interrupted.');
         }
       };
 
       ws.onclose = (ev) => {
+        if (wsRef.current !== ws) return;
         stopAudioCapture();
         flushPlaybackQueue();
+        setBusyActionId(null);
         wsRef.current = null;
 
         if (closingIntentionallyRef.current || ev.code === 1000 || ev.code === 4001 || ev.code === 4003) {
@@ -555,23 +689,96 @@ export function useLiveVoice() {
     [startAudioCapture, stopAudioCapture, enqueuePlaybackPcm16, upsertTranscript, flushPlaybackQueue]
   );
 
+  const applyMicMuteState = useCallback(
+    (nextMuted: boolean, notifyServer = true) => {
+      mutedRef.current = nextMuted;
+      pcmBufferRef.current = [];
+      bargeInFramesRef.current = 0;
+      setMuted(nextMuted);
+      if (nextMuted) {
+        setInputLevel(0);
+      } else {
+        unmuteReadyAtRef.current = performance.now() + UNMUTE_DRAIN_MS;
+      }
+      if (micStreamRef.current) {
+        micStreamRef.current.getAudioTracks().forEach((track) => {
+          track.enabled = !nextMuted;
+        });
+      }
+      if (workletNodeRef.current) {
+        try {
+          workletNodeRef.current.port.postMessage({ type: 'set_muted', muted: nextMuted });
+        } catch {
+          // ignore if port already closed
+        }
+      }
+      if (notifyServer) {
+        sendFrame({ type: 'mute_state', muted: nextMuted });
+      }
+    },
+    [sendFrame]
+  );
+
   const startCall = useCallback(
     async (opts: StartLiveCallOptions) => {
+      requestTone(null);
       lastOptsRef.current = opts;
       reconnectAttemptsRef.current = 0;
-      setTranscripts([]);
-      setPendingActions([]);
+      suppressPlaybackUntilRef.current = 0;
+      bargeInFramesRef.current = 0;
+      if (!opts.switching) {
+        timelineSeqRef.current = 0;
+        actionOrderRef.current = {};
+        if (
+          opts.conversationId &&
+          ((opts.initialMessages && opts.initialMessages.length > 0) ||
+            (opts.initialActions && opts.initialActions.length > 0))
+        ) {
+          const seeded = buildConversationTimeline(
+            opts.initialMessages ?? [],
+            opts.initialActions ?? [],
+          );
+          const seededTranscripts: LiveTranscriptItem[] = [];
+          const seededActions: AiPendingAction[] = [];
+          for (const entry of seeded) {
+            const seq = ++timelineSeqRef.current;
+            if (entry.kind === 'message') {
+              seededTranscripts.push({
+                id: entry.message.id,
+                role: entry.message.role,
+                text: entry.message.content,
+                final: true,
+                timestamp: entry.message.createdAt,
+                seq,
+              });
+            } else {
+              actionOrderRef.current[entry.action.id] = seq;
+              seededActions.push(entry.action);
+            }
+          }
+          setTranscripts(seededTranscripts.slice(-40));
+          setPendingActions(seededActions);
+        } else {
+          setTranscripts([]);
+          setPendingActions([]);
+        }
+      }
+      setBusyActionId(null);
       setActiveTool(null);
       setSessionMeta(null);
-      mutedRef.current = false;
-      setMuted(false);
+      if (!opts.switching) {
+        unmuteReadyAtRef.current = 0;
+        applyMicMuteState(false, false);
+      }
       await connectSocket(opts, false);
     },
-    [connectSocket]
+    [applyMicMuteState, connectSocket]
   );
 
   const endCall = useCallback(() => {
     closingIntentionallyRef.current = true;
+    suppressPlaybackUntilRef.current = 0;
+    bargeInFramesRef.current = 0;
     if (reconnectTimerRef.current !== null) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
@@ -587,20 +794,19 @@ export function useLiveVoice() {
     }
     stopAudioCapture();
     stopPlaybackContext();
+    setBusyActionId(null);
     setActiveTool(null);
+    setSessionMeta(null);
     setStatus('closed');
   }, [sendFrame, stopAudioCapture, stopPlaybackContext]);
 
   const toggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      mutedRef.current = next;
-      if (next) setInputLevel(0);
-      return next;
-    });
-  }, []);
+    applyMicMuteState(!mutedRef.current, true);
+  }, [applyMicMuteState]);
 
   const interrupt = useCallback(() => {
+    bargeInFramesRef.current = 0;
+    suppressPlaybackUntilRef.current = performance.now() + INTERRUPT_SUPPRESS_MS;
     flushPlaybackQueue();
     sendFrame({ type: 'interrupt' });
     setStatus((cur) => (cur === 'speaking' || cur === 'thinking' ? 'listening' : cur));
@@ -619,6 +825,10 @@ export function useLiveVoice() {
 
   const confirmAction = useCallback(
     (actionId: string, argsHash: string) => {
+      if (busyActionIdRef.current) return;
+      const target = pendingActionsRef.current.find((a) => a.id === actionId);
+      if (target && target.status !== 'pending') return;
+      setBusyActionId(actionId);
       sendFrame({ type: 'confirm_action', actionId, argsHash });
     },
     [sendFrame]
@@ -626,6 +836,10 @@ export function useLiveVoice() {
 
   const cancelAction = useCallback(
     (actionId: string) => {
+      if (busyActionIdRef.current) return;
+      const target = pendingActionsRef.current.find((a) => a.id === actionId);
+      if (target && target.status !== 'pending') return;
+      setBusyActionId(actionId);
       sendFrame({ type: 'cancel_action', actionId });
     },
     [sendFrame]
@@ -649,14 +863,19 @@ export function useLiveVoice() {
     };
   }, [stopAudioCapture, stopPlaybackContext]);
 
+  const timeline = buildLiveVoiceTimeline(transcripts, pendingActions, actionOrderRef.current);
+
   return {
     status,
     muted,
     error,
+    requestedTone,
     sessionMeta,
     transcripts,
+    timeline,
     activeTool,
     pendingActions,
+    busyActionId,
     inputLevel,
     startCall,
     endCall,

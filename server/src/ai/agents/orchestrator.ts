@@ -14,6 +14,7 @@ import type {
   Personality,
   StreamEmitter,
 } from '../types';
+import { expireStaleActions } from '../actionService';
 import {
   getGeminiFunctionDeclarations,
   handleModelToolCall,
@@ -154,7 +155,7 @@ export function listConversations(userId: number, limit = 30): AiConversation[] 
     .prepare(
       `SELECT * FROM ai_conversations
        WHERE user_id = ? AND archived = 0
-       ORDER BY updated_at DESC
+       ORDER BY updated_at DESC, rowid DESC
        LIMIT ?`,
     )
     .all(userId, limit) as ConversationRow[];
@@ -200,11 +201,13 @@ export function getConversationMessages(
   const conv = getConversation(userId, convId);
   if (!conv) return null;
 
+  expireStaleActions(userId);
+
   const msgRows = db
     .prepare(
       `SELECT * FROM ai_messages
        WHERE conversation_id = ? AND user_id = ?
-       ORDER BY created_at ASC, rowid ASC
+       ORDER BY created_at DESC, rowid DESC
        LIMIT ?`,
     )
     .all(convId, userId, limit) as MessageRow[];
@@ -213,14 +216,13 @@ export function getConversationMessages(
     .prepare(
       `SELECT * FROM ai_pending_actions
        WHERE user_id = ? AND conversation_id = ?
-       ORDER BY created_at DESC
-       LIMIT 30`,
+       ORDER BY created_at ASC, rowid ASC`,
     )
     .all(userId, convId) as PendingActionRow[];
 
   return {
     conversation: conv,
-    messages: msgRows.map(mapMessage),
+    messages: msgRows.reverse().map(mapMessage),
     pendingActions: actionRows.map(mapPendingAction),
   };
 }
@@ -250,11 +252,12 @@ export function appendMessage(params: {
   inputMode?: 'text' | 'voice_note' | 'live_voice';
 }): AiMessage {
   const id = randomUUID();
+  const createdAt = new Date().toISOString();
   db.prepare(
     `INSERT INTO ai_messages (
       id, conversation_id, user_id, role, content, personality, intent, route,
       tool_calls_json, pending_action_id, input_mode, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     params.conversationId,
@@ -267,6 +270,7 @@ export function appendMessage(params: {
     params.toolCalls && params.toolCalls.length > 0 ? JSON.stringify(params.toolCalls) : null,
     params.pendingActionId ?? null,
     params.inputMode ?? 'text',
+    createdAt,
   );
 
   db.prepare(
@@ -746,6 +750,7 @@ async function executeTurn(
         id: call.id,
         name: call.name,
         args: call.args,
+        pendingActionId: toolOut.pendingAction?.id,
         ok: toolOut.ok,
         kind: toolOut.kind,
       });

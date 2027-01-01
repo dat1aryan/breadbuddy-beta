@@ -1,17 +1,17 @@
+import { InsightState } from '../../components/ui/AiPulseIndicator';
 import { motion } from 'framer-motion';
 import { useState, useEffect } from 'react';
-import { Edit3, Plus, ShieldAlert, Calendar, Heart, MessageSquare, ShieldCheck, WifiOff, Loader2 } from 'lucide-react';
+import { Edit3, Plus, ShieldAlert, Calendar, Heart, MessageSquare, WifiOff, Loader2 } from 'lucide-react';
 import { User, Summary } from '../../lib/types';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { StatBlock } from '../../components/ui/StatBlock';
-import { SpendingBreakdown } from './components/SpendingBreakdown';
+import { lazy, Suspense } from 'react';
 import { Badge } from '../../components/ui/Badge';
 import { AiPulseIndicator, LiveStatus } from '../../components/ui/AiPulseIndicator';
 import { TransactionModal } from '../transaction/TransactionModal';
 import { financeEngine } from '../../lib/financeEngine';
 import { subscriptionEngine, getDaysUntilDue } from '../../lib/subscriptionEngine';
-import { preferencesEngine } from '../../lib/preferencesEngine';
 import { profileEngine } from '../../lib/profileEngine';
 import { settingsEngine } from '../../lib/settingsEngine';
 import { formatCurrency } from '../../utils/currencyUtils';
@@ -33,6 +33,8 @@ import { SubscriptionHubModal } from './components/SubscriptionHubModal';
 import { MoneyStory } from './components/MoneyStory';
 import { JourneyProgressionBar } from '../../components/ui/JourneyProgressionBar';
 
+import { type CycleState } from '../../lib/api';
+
 interface DashboardOverviewProps {
   shortcut?: 'expense' | 'allowance' | null;
   onShortcutHandled?: () => void;
@@ -41,6 +43,7 @@ interface DashboardOverviewProps {
   loading: boolean;
   onRefresh: () => void;
   onUpdateUser: (user: User) => void;
+  onCycleUpdate?: (cycle: CycleState) => void;
   onNavigateTab?: (tabId: 'dashboard' | 'transactions' | 'aibro' | 'chill' | 'goals') => void;
 }
 
@@ -53,6 +56,7 @@ function AIInsight({ userId, allowance }: AIInsightProps) {
   const ambient = useAmbientInsights(['companion_insight']);
   const liveInsight = extractTextSlot(ambient?.slots.companion_insight);
   const transactions = financeEngine.getTransactionsForCycle(userId);
+  if (ambient?.consentRequired) return null;
   const isOffline = Boolean(
     ambient && !ambient.statusLoading && (!ambient.status || !ambient.status.configured || !ambient.status.enabled)
   );
@@ -66,8 +70,6 @@ function AIInsight({ userId, allowance }: AIInsightProps) {
         </h3>
         {liveInsight ? (
           <LiveStatus isUpdating={Boolean(ambient?.loadingSlots)} />
-        ) : ambient?.consentRequired ? (
-          <Badge variant="violet" size="sm">Opt-In</Badge>
         ) : isOffline ? (
           <Badge variant="coral" size="sm">Offline</Badge>
         ) : (
@@ -80,15 +82,6 @@ function AIInsight({ userId, allowance }: AIInsightProps) {
           <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans max-w-[90%]">
             Set your monthly allowance to enable spending pace tracking.
           </p>
-        ) : ambient?.consentRequired ? (
-          <>
-            <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans max-w-[92%]">
-              Enable AI Bro for personalized insights on your spending pace.
-            </p>
-            <Button size="sm" variant="primary" onClick={() => ambient.openConsentModal()}>
-              Enable AI Bro
-            </Button>
-          </>
         ) : isOffline ? (
           <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans max-w-[92%] flex items-center gap-1.5">
             <WifiOff size={13} className="text-bb-coral shrink-0" />
@@ -96,13 +89,13 @@ function AIInsight({ userId, allowance }: AIInsightProps) {
           </p>
         ) : ambient?.ambientDisabledByUser ? (
           <p className="text-xs text-bb-text-muted font-semibold leading-relaxed font-sans max-w-[92%]">
-            Ambient insights are turned off in Settings &rarr; AI Bro &amp; Privacy.
+            Ambient insights are turned off in Settings &rarr; AI Controls.
           </p>
         ) : liveInsight ? (
-          <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans italic max-w-[92%]">
+          <p className="text-xs text-bb-text-secondary font-semibold leading-relaxed font-sans italic max-w-[92%] break-words">
             &ldquo;{liveInsight}&rdquo;
           </p>
-        ) : ambient?.loadingSlots || ambient?.statusLoading ? (
+        ) : ambient?.unavailableReason ? <InsightState slot="companion_insight" /> : ambient?.loadingSlots || ambient?.statusLoading ? (
           <p className="text-xs text-bb-text-muted font-mono flex items-center gap-1.5">
             <Loader2 size={13} className="animate-spin text-bb-violet" />
             <span>Baking your insight…</span>
@@ -121,12 +114,16 @@ function AIInsight({ userId, allowance }: AIInsightProps) {
   );
 }
 
+const SpendingBreakdown = lazy(() => import('./components/SpendingBreakdown')
+  .then(module => ({ default: module.SpendingBreakdown })));
+
 export function DashboardOverview({
   user,
   summary,
   loading: _loading,
   onRefresh,
   onUpdateUser,
+  onCycleUpdate,
   onNavigateTab,
   shortcut,
   onShortcutHandled,
@@ -166,11 +163,10 @@ export function DashboardOverview({
   const subsTotal = subscriptionEngine.getMonthlyTotal(user.id);
   const activeSubs = subscriptionEngine.getSubscriptions(user.id).filter((s) => s.status === 'active');
 
-  const prefs = preferencesEngine.getPreferences(user.id);
-  const activePersonality = ambient?.personality || prefs.aiBroPersonality || 'bestie';
   const nameToHighlight = user.name || 'bestie';
-  const companionGreeting = preferencesEngine.getPersonalityGreeting(nameToHighlight, activePersonality);
-  const greetingParts = companionGreeting.title.split(nameToHighlight);
+  const hour = new Date().getHours();
+  const timeGreeting = hour < 5 || hour >= 21 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+
 
   const liveGreeting = extractGreetingSlot(ambient?.slots.dashboard_greeting);
   const liveMotivation = extractTextSlot(ambient?.slots.daily_motivation);
@@ -193,20 +189,12 @@ export function DashboardOverview({
     <div className="min-w-0 space-y-6">
       {/* 1. Greeting Banner */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 select-none mb-2">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl break-words font-display font-extrabold text-bb-text-primary tracking-tight leading-none">
-            {greetingParts.length === 2 ? (
-              <>
-                {greetingParts[0]}
-                <span className="gradient-text">{nameToHighlight}</span>
-                {greetingParts[1]}
-              </>
-            ) : (
-              companionGreeting.title
-            )}
+            {timeGreeting}, <span className="gradient-text">{nameToHighlight}</span>
           </h1>
-          <p className="text-xs text-bb-text-secondary mt-1.5 font-semibold">
-            {liveGreeting?.subtitle || companionGreeting.subtitle}
+          <p className="text-xs text-bb-text-secondary mt-1.5 font-semibold break-words leading-relaxed">
+            {liveGreeting?.subtitle ?? <InsightState slot="dashboard_greeting" compact />}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -230,26 +218,6 @@ export function DashboardOverview({
       </div>
 
       {/* Non-intrusive AI Consent Opt-In Banner */}
-      {ambient?.consentRequired && (
-        <div className="p-3.5 rounded-bb-sm bg-bb-surface border-2 border-bb-violet/70 shadow-[3px_3px_0px_0px_#000] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <ShieldCheck size={16} className="text-bb-violet shrink-0" />
-            <p className="text-xs text-bb-text-secondary font-semibold leading-snug">
-              <span className="text-bb-text-primary font-bold">Enable AI Bro?</span>{' '}
-              Turn on AI Bro for personalized Money Story, smart spending tips, and chat or voice help.
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => ambient.openConsentModal()}
-            className="shrink-0 self-start sm:self-center"
-          >
-            Enable AI Bro
-          </Button>
-        </div>
-      )}
-
       {/* Birthday Banner if today is user's birthday */}
       {isBirthdayToday(profileEngine.getProfile(user.id, user).birthday) && (
         <div className="p-4 rounded-bb-sm bg-gradient-to-r from-purple-900/60 via-bb-violet/40 to-pink-900/60 border-2 border-bb-violet flex items-center justify-between shadow-bb-violet">
@@ -345,7 +313,9 @@ export function DashboardOverview({
           case 'weekly-spending':
             return (
               <Card key={widget.id} className="p-4 sm:p-5">
-                <SpendingBreakdown userId={user.id} currency={currencySymbol} />
+                <Suspense fallback={<div className="h-36 animate-pulse" role="status" aria-label="Loading spending chart" />}>
+                  <SpendingBreakdown userId={user.id} currency={currencySymbol} />
+                </Suspense>
               </Card>
             );
           case 'goals':
@@ -447,23 +417,10 @@ export function DashboardOverview({
                         )}
                       </div>
                       {liveMotivation ? (
-                        <h4 className="text-sm font-display font-extrabold text-bb-text-primary leading-snug">
+                        <h4 className="text-sm font-display font-extrabold text-bb-text-primary leading-snug break-words">
                           &ldquo;{liveMotivation}&rdquo;
                         </h4>
-                      ) : ambient?.consentRequired ? (
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          <p className="text-xs text-bb-text-secondary font-semibold">
-                            Enable AI Bro for daily personalized motivation.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => ambient.openConsentModal()}
-                            className="text-[11px] font-mono font-bold text-bb-lime hover:underline cursor-pointer"
-                          >
-                            Enable &rarr;
-                          </button>
-                        </div>
-                      ) : isAiOffline ? (
+                      ) : ambient?.consentRequired ? null : isAiOffline ? (
                         <p className="text-xs text-bb-text-secondary font-semibold leading-snug">
                           AI Bro is temporarily unavailable right now.
                         </p>
@@ -471,12 +428,12 @@ export function DashboardOverview({
                         <p className="text-xs text-bb-text-muted font-semibold leading-snug">
                           Ambient insights are turned off in Settings.
                         </p>
-                      ) : (
+                      ) : ambient?.unavailableReason ? <InsightState slot="daily_motivation" /> : ambient?.loadingSlots || ambient?.statusLoading ? (
                         <p className="text-xs text-bb-text-muted font-mono flex items-center gap-1.5">
                           <Loader2 size={12} className="animate-spin text-bb-violet" />
                           <span>Loading today&apos;s motivation…</span>
                         </p>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 </Card>
@@ -496,7 +453,7 @@ export function DashboardOverview({
             return (
               <div key="aibro" className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
                 <div className="lg:col-span-2">
-                  <MoneyStory userId={user.id} allowance={user.monthlyAllowance} />
+                  <MoneyStory userId={user.id} allowance={summary?.allowance ?? user.monthlyAllowance} />
                 </div>
                 <div>
                   <AIInsight userId={user.id} allowance={summary?.allowance ?? user.monthlyAllowance} />
@@ -515,6 +472,7 @@ export function DashboardOverview({
         user={user}
         onSuccess={onRefresh}
         onUpdateUser={onUpdateUser}
+        onCycleUpdate={onCycleUpdate}
       />
 
       {/* Add Expense Modal */}

@@ -37,6 +37,7 @@ Do NOT joke, roast, or minimize their stress. Lead with empathy, clarity, and on
 
   return `You are AI Bro, BreadBuddy's personal finance companion.
 
+BreadBuddy was founded by Aryan Pankaj Kumar (APK). Mention only when relevant.
 ${spec.systemPromptBlock}
 ${hardshipBlock}
 
@@ -52,11 +53,18 @@ ${snapshot}${insightBlock}${summaryBlock}`;
 }
 
 export function buildAmbientSystemPrompt(
-  ctx: UserFinancialContext,
-  hardshipMode: boolean,
+  ctx: UserFinancialContext, hardshipMode: boolean, slots: readonly string[] = [],
 ): string {
   const spec = getPersonalitySpec(ctx.personality);
-  const snapshot = formatFinancialContextForPrompt(ctx);
+  const b = ctx.behavior;
+  const include = (...names:string[]) => !slots.length || slots.some(s=>names.includes(s));
+  const snapshot = '<user_data>' + JSON.stringify({
+    name:ctx.firstName, currency:b.currency, allowance:b.allowance, spent:b.spent,
+    remaining:b.remaining, health:b.financialHealthScore, usedPercent:b.budgetPctUsed,
+    categories: include('money_story','financial_intelligence','companion_insight','financial_health_tip') ? b.topCategories : undefined,
+    goals: include('goal_coach','daily_motivation','financial_intelligence','daily_brief','chat_welcome') ? b.goalsSummary.slice(0,4) : undefined,
+    bills: include('daily_brief','safe_spend_nudge','financial_intelligence','companion_insight') ? ctx.activeSubscriptions?.slice(0,4) : undefined,
+  }).replace(/</g,'\\u003c') + '</user_data>';
 
   const hardshipBlock = hardshipMode
     ? `\nHARDSHIP ADAPTATION ACTIVE: ${spec.hardshipAdaptation} Keep every card kind, encouraging, and zero-shame.`
@@ -70,9 +78,16 @@ ${hardshipBlock}
 ${CORE_SECURITY_PROMPT_RULES}
 
 AMBIENT COPY RULES:
-- Every single requested slot must sound unmistakably like the ${spec.label.toUpperCase()} personality.
-- Reference the user's REAL numbers, categories, goals, streaks, or upcoming renewals from the snapshot — never generic filler.
-- Keep micro-copy crisp so it fits cleanly inside dashboard cards without overflowing.
+- Plain text only. Complete, natural sentences only — NEVER use ellipses ("..." or "…"), cut-off fragments, markdown, line breaks, or repetitive filler.
+- Respect each section's space and purpose:
+  * Compact one-liner slots (dashboard_greeting, budget_status, safe_spend_nudge, daily_motivation, daily_brief.tagline): keep them crisp, punchy, and direct.
+  * Richer insight slots (financial_intelligence, companion_insight, money_story, daily_brief.reflection): provide slightly more detail with clear, actionable takeaways in complete sentences.
+- Give each section a distinct angle and purpose. Never repeat the same observation, advice, statistic, or joke with reworded phrasing across sections.
+- Greeting subline: an expressive reaction to financial health with one fitting emoji, no salutation. Health: explain the main risk or strength behind financial health. Safe spend: a practical everyday choice today. Motivation: encourage a saving-goal habit and future payoff. Companion: a separate pattern, renewal watch, or future opportunity. Daily brief: look ahead to the nearest goal or renewal. Chat welcome: supporting line shown directly below "Hey [Name]" — never repeat the user's name, never add another greeting, and never mention BreadBuddy's creator.
+- Every single requested slot must sound unmistakably like the ${spec.label.toUpperCase()} personality without unnecessary jargon or forced slang.
+- Interpret verified facts qualitatively. Never repeat scores, amounts, percentages, dates, countdowns, or projections. The UI renders live figures. Avoid words like perfect or full marks.
+- Each field must stay useful across days. Motivation uses goals only. Greeting and budget status use the budget only. Safe spend discusses spending habits, not a calculated daily amount.
+- Write concisely so every complete thought fits naturally on both desktop and mobile cards with wrapping.
 - Return ONLY valid JSON matching the requested schema.
 
 ${snapshot}`;
@@ -91,6 +106,7 @@ export function buildLiveVoiceSystemPrompt(
 
   return `You are AI Bro on a live real-time voice call inside BreadBuddy.
 
+BreadBuddy was founded by Aryan Pankaj Kumar (APK). Mention only when relevant.
 ${spec.systemPromptBlock}
 VOICE DELIVERY: ${spec.voiceStyleGuidance}
 ${hardshipBlock}

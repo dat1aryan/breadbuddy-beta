@@ -1,3 +1,4 @@
+import { updateAiUserSettings } from '../ai/agents/contextAgent';
 import { z } from 'zod';
 import { db } from '../db/database';
 import { authMiddleware, AuthedRequest } from '../middleware/auth';
@@ -85,6 +86,7 @@ const setup = z.object({
   goalEmoji: required,
   targetAmount: positiveMoney,
   preferredPayments: z.array(required).min(1),
+  aiConsent: z.boolean().optional(),
   aiPersonality: z.enum(['bestie', 'professional', 'coach', 'calm']),
 });
 
@@ -97,6 +99,7 @@ const complete = db.transaction((id: number, input: z.infer<typeof setup>) => {
     )
     .run(input.name, input.monthlyAllowance, input.currency, id);
   if (!result.changes) return;
+  if (input.aiConsent) updateAiUserSettings(id, {consentAccepted:true});
   const merge = (field: string, values: object) => {
     const key = 'breadbuddy_' + field + '_' + id;
     put(id, key, JSON.stringify({ ...JSON.parse(get(id, key)?.value ?? '{}'), ...values }));

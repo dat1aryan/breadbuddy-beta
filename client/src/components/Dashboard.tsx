@@ -9,19 +9,22 @@ import { clearAuth, setAuth, getToken } from '../lib/auth';
 import { AppLayout } from '../layouts/AppLayout';
 import { Card } from './ui/Card';
 import { DashboardOverview } from '../features/dashboard/DashboardOverview';
-import { ExpenseList } from '../features/transaction/ExpenseList';
-import { AIBro } from '../features/chat/AIBro';
-import { ChillZone } from '../features/chill/ChillZone';
-import { GoalsZone } from '../features/goals/GoalsZone';
-import { UserProfile } from '../features/profile/UserProfile';
-import { Settings } from '../features/settings/Settings';
 import { DailyWelcomeModal } from '../features/dashboard/components/DailyWelcomeModal';
 import { financeEngine } from '../lib/financeEngine';
 import { subscriptionEngine } from '../lib/subscriptionEngine';
-import { api } from '../lib/api';
+import { api, type CycleState } from '../lib/api';
+import { CycleRollover } from './CycleRollover';
 import { MutationHint } from '../lib/aiClient';
 import { AmbientAIProvider, useAmbientAI, AI_MUTATED_EVENT } from '../hooks/useAmbientInsights';
 import { AiConsentModal } from '../features/chat/components/AiConsentModal';
+import { lazy, Suspense } from 'react';
+
+const Settings = lazy(() => import('../features/settings/Settings').then(module => ({ default: module.Settings })));
+const AIBro = lazy(() => import('../features/chat/AIBro').then(module => ({ default: module.AIBro })));
+const ChillZone = lazy(() => import('../features/chill/ChillZone').then(module => ({ default: module.ChillZone })));
+const GoalsZone = lazy(() => import('../features/goals/GoalsZone').then(module => ({ default: module.GoalsZone })));
+const UserProfile = lazy(() => import('../features/profile/UserProfile').then(module => ({ default: module.UserProfile })));
+const ExpenseList = lazy(() => import('../features/transaction/ExpenseList').then(module => ({ default: module.ExpenseList })));
 
 interface DashboardProps {
   user: User;
@@ -245,12 +248,56 @@ export function Dashboard({ user, onDailyBreadShown, onLogout, onUpdateUser }: D
     };
   }, [user.id, onUpdateUser]);
 
+  const [cycle, setCycle] = useState<CycleState | null>();
+  const applyCycle = (next: CycleState, syncUser = true) => {
+    localStorage.setItem(`bb_opening_delta_${user.id}_${next.anchor}`, String(next.offset));
+    if (syncUser && !next.due && next.allowance !== Math.round(user.monthlyAllowance * 100)) {
+      const updatedUser: User = { ...user, monthlyAllowance: next.allowance / 100 };
+      const token = getToken() || '';
+      setAuth(token, updatedUser);
+      onUpdateUser(updatedUser);
+      window.dispatchEvent(new Event('budget-committed'));
+    }
+    setCycle(next);
+    setRefreshKey(k => k + 1);
+  };
+  useEffect(() => {
+    if (!ready || status.message) return;
+    let active = true;
+    const check = () => {
+      void api.cycleStatus().then(result => {
+        if (active) applyCycle(result);
+      }).catch(() => { if (active) setCycle(old => old ?? null); });
+    };
+    check();
+    window.addEventListener('online', check);
+    let timer: number;
+    const scheduleBoundary = () => {
+      const next = new Date();
+      next.setHours(24,0,0,0);
+      timer = window.setTimeout(() => {
+        check();
+        window.dispatchEvent(new Event('budget-day-changed'));
+        scheduleBoundary();
+      }, next.getTime()-Date.now()+100);
+    };
+    scheduleBoundary();
+    return () => {
+      active = false;
+      window.removeEventListener('online', check);
+      window.clearTimeout(timer);
+    };
+  }, [ready, user.id, status.message]);
+
+  if (cycle?.due && !status.message)
+    return <CycleRollover state={cycle} currency={user.currency} onUpdate={applyCycle} />;
+
   const handleLogout = () => {
     clearAuth();
     onLogout();
   };
 
-  if (!ready)
+  if (!ready || (cycle === undefined && !status.message))
     return (
       <div role="status" className="p-6">
         {status.message}
@@ -282,6 +329,7 @@ export function Dashboard({ user, onDailyBreadShown, onLogout, onUpdateUser }: D
             )}
           </div>
         )}
+        <Suspense fallback={<div role="status" className="p-6 text-bb-text-muted">Loading…</div>}>
         {activeTab === 'dashboard' && (
           <DashboardOverview
             user={user}
@@ -289,6 +337,7 @@ export function Dashboard({ user, onDailyBreadShown, onLogout, onUpdateUser }: D
             loading={loading}
             onRefresh={() => setRefreshKey((k) => k + 1)}
             onUpdateUser={onUpdateUser}
+            onCycleUpdate={(next) => applyCycle(next, false)}
             onNavigateTab={handleTabChange}
             shortcut={shortcut}
             onShortcutHandled={() => setShortcut(null)}
@@ -318,8 +367,9 @@ export function Dashboard({ user, onDailyBreadShown, onLogout, onUpdateUser }: D
         {activeTab === 'profile' && <UserProfile user={user} onUpdateUser={onUpdateUser} />}
 
         {activeTab === 'settings' && <Settings user={user} onUpdateUser={onUpdateUser} />}
+        </Suspense>
 
-        <DailyWelcomeModal
+        {cycle && !cycle.due && <DailyWelcomeModal
           userId={user.id}
           currency={user.currency || '₹'}
           remainingCash={summary ? summary.remaining : 0}
@@ -333,7 +383,7 @@ export function Dashboard({ user, onDailyBreadShown, onLogout, onUpdateUser }: D
             setShortcut('allowance');
           }}
           onOpenGoals={() => handleTabChange('goals')}
-        />
+        />}
       </AppLayout>
       <DashboardConsentHost />
     </AmbientAIProvider>

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { Dashboard } from './components/Dashboard';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { User } from './lib/types';
 import { getUser, isAuthenticated } from './lib/auth';
@@ -9,10 +8,13 @@ import { onboardingEngine } from './lib/onboardingEngine';
 
 import LandingPage from './features/landing/LandingPage';
 import AuthLayout from './features/auth/AuthLayout';
-import Login from './features/auth/Login';
-import Signup from './features/auth/Signup';
-import ForgotPassword from './features/auth/ForgotPassword';
-import Onboarding from './features/onboarding/Onboarding';
+import { lazy, Suspense } from 'react';
+
+const Dashboard = lazy(() => import('./components/Dashboard').then(module => ({ default: module.Dashboard })));
+const Onboarding = lazy(() => import('./features/onboarding/Onboarding'));
+const Signup = lazy(() => import('./features/auth/Signup'));
+const Login = lazy(() => import('./features/auth/Login'));
+const ForgotPassword = lazy(() => import('./features/auth/ForgotPassword'));
 
 interface Particle {
   id: number;
@@ -88,6 +90,7 @@ function App() {
 
   return (
     <>
+      <Suspense fallback={<LoadingScreen message="Loading BreadBuddy..." />}>
       <Routes>
         <Route
           path="/"
@@ -175,6 +178,7 @@ function App() {
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
 
       {/* Floating particles rendering layer */}
       {particles.map((p) => (

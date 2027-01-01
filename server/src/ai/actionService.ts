@@ -1,6 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { db } from '../db/database';
-import { invalidateUserAmbient } from './agents/insightAgent';
 import { executeConfirmedWriteTool } from './tools';
 import type {
   ActionCancelResult,
@@ -303,14 +302,6 @@ export function confirmPendingAction(
       };
     })
     .immediate();
-
-  if (outcome.ok) {
-    try {
-      invalidateUserAmbient(userId);
-    } catch {
-      // Non-fatal: ambient cache will refresh on next fingerprint check
-    }
-  }
 
   return outcome;
 }

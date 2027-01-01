@@ -1,9 +1,13 @@
+import { Loader2 } from 'lucide-react';
+import { useAmbientAI } from '../../hooks/useAmbientInsights';
+import type { AmbientSlot } from '../../lib/aiClient';
+
 import { useId, useState } from 'react';
 
 interface AiPulseIndicatorProps {
   pulse?: boolean;
   isUpdating?: boolean;
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
   tooltip?: string;
   className?: string;
 }
@@ -17,7 +21,17 @@ export function AiPulseIndicator({
 }: AiPulseIndicatorProps) {
   const [open, setOpen] = useState(false);
   const tooltipId = useId();
-  const sizeClass = size === 'sm' ? 'h-[6px] w-[6px]' : 'h-[7px] w-[7px]';
+  const sizeClass =
+    size === 'xs'
+      ? 'h-[5px] w-[5px]'
+      : size === 'sm'
+        ? 'h-[6px] w-[6px]'
+        : 'h-[7px] w-[7px]';
+  const dotGlowClass =
+    size === 'xs'
+      ? 'shadow-[0_0_5px_rgba(240,62,62,0.55)]'
+      : 'shadow-[0_0_8px_rgba(240,62,62,0.75)]';
+  const ringBgClass = size === 'xs' ? 'bg-[#F03E3E]/60' : 'bg-[#F03E3E]/75';
   const resolvedTooltip =
     tooltip ??
     (isUpdating
@@ -39,12 +53,12 @@ export function AiPulseIndicator({
       {(pulse || isUpdating) && (
         <span
           aria-hidden="true"
-          className="bb-ai-pulse-ring absolute inset-0 rounded-full bg-[#F03E3E]/75"
+          className={`bb-ai-pulse-ring absolute inset-0 rounded-full ${ringBgClass}`}
         />
       )}
       <span
         aria-hidden="true"
-        className={`relative ${sizeClass} rounded-full bg-[#F03E3E] shadow-[0_0_8px_rgba(240,62,62,0.75)]`}
+        className={`relative ${sizeClass} rounded-full bg-[#F03E3E] ${dotGlowClass}`}
       />
       {open && (
         <span
@@ -80,4 +94,44 @@ export function LiveStatus({
       </span>
     </span>
   );
+}
+
+// One placeholder per empty field. Existing copy stays mounted during revalidation.
+export function InsightState({
+  slot,
+  compact = false,
+  variant = 'default',
+  className = '',
+}: {
+  slot: AmbientSlot;
+  compact?: boolean;
+  variant?: 'default' | 'dots';
+  className?: string;
+}) {
+  const ai = useAmbientAI();
+  if (!ai || ai.consentRequired || ai.ambientDisabledByUser) return null;
+  const busy = ai.statusLoading || ai.pending.includes(slot);
+  if (!busy && (ai.unavailableReason || ai.slots[slot]?.fallbackUsed)) {
+    return <button type="button" className="text-xs text-bb-violet underline"
+      onClick={() => void ai.refreshAmbient()}>Retry insight</button>;
+  }
+  if (!busy) return null;
+  if (variant === 'dots') {
+    return (
+      <span
+        role="status"
+        aria-label="Loading insight"
+        className={`inline-flex items-center gap-1 ${className}`}
+      >
+        <span aria-hidden="true" className="bb-ai-typing-dot h-[4px] w-[4px] rounded-full bg-white/55" />
+        <span aria-hidden="true" className="bb-ai-typing-dot bb-ai-typing-dot-2 h-[4px] w-[4px] rounded-full bg-white/55" />
+        <span aria-hidden="true" className="bb-ai-typing-dot bb-ai-typing-dot-3 h-[4px] w-[4px] rounded-full bg-white/55" />
+      </span>
+    );
+  }
+  return compact || ai.statusLoading
+    ? <span role="status" aria-label="Loading insight" className="block h-4 max-w-48 w-full rounded animate-pulse bg-white/10" />
+    : <span role="status" className="inline-flex items-center gap-2 text-xs text-bb-text-muted font-mono">
+        <Loader2 size={14} className="animate-spin text-bb-violet" /> Generating live insights…
+      </span>;
 }

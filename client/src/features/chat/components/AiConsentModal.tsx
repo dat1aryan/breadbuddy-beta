@@ -78,8 +78,8 @@ export function AiConsentModal({
         )}
 
         <p className="text-[11px] text-bb-text-muted leading-relaxed">
-          You can inspect or delete saved AI memories, toggle features, or turn AI Bro off anytime in{' '}
-          <span className="text-bb-text-primary font-semibold">Settings &rarr; AI Bro &amp; Privacy</span>.
+          You can inspect or delete saved AI memories, manage memory and voice anytime in{' '}
+          <span className="text-bb-text-primary font-semibold">Settings &rarr; AI Controls</span>.
         </p>
 
         {/* Actions */}

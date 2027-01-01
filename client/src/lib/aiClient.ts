@@ -44,6 +44,10 @@ export interface AiQuotaInfo {
 }
 
 export interface AiStatusResponse {
+  tone?: Personality;
+  cached?: AmbientResponse;
+  metrics?: {score:number; trend:number; previous:number; allowance:number; spent:number;
+    remaining:number; days:number; safeSpend:number; used:number; count:number};
   enabled: boolean;
   configured: boolean;
   tier: 'free' | 'paid';
@@ -192,12 +196,14 @@ export interface ChatStreamCallbacks {
 export class AiApiError extends Error {
   status: number;
   code?: string;
+  action?: AiPendingAction;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, action?: AiPendingAction) {
     super(message);
     this.name = 'AiApiError';
     this.status = status;
     this.code = code;
+    this.action = action;
   }
 }
 
@@ -235,11 +241,15 @@ async function aiRequest<T>(path: string, options: RequestInit = {}): Promise<T>
 
   const errorMessage = data && typeof data.error === 'string' ? data.error : null;
   const errorCode = data && typeof data.code === 'string' ? data.code : undefined;
+  const errorAction =
+    data && data.action && typeof data.action === 'object'
+      ? (data.action as AiPendingAction)
+      : undefined;
 
   if (res.status === 401 && token && token === getToken()) {
     clearAuth();
     window.location.href = '/';
-    throw new AiApiError(errorMessage || 'Session expired. Please sign in again.', 401, errorCode);
+    throw new AiApiError(errorMessage || 'Session expired. Please sign in again.', 401, errorCode, errorAction);
   }
   if (token && token !== getToken()) {
     throw new AiApiError('Account changed.', 409, 'ACCOUNT_CHANGED');
@@ -253,7 +263,8 @@ async function aiRequest<T>(path: string, options: RequestInit = {}): Promise<T>
           ? 'AI Bro server is currently unavailable. Please try again shortly.'
           : `AI request failed (${res.status})`),
       res.status,
-      errorCode
+      errorCode,
+      errorAction
     );
   }
   if (data === null) {
@@ -276,7 +287,7 @@ export function getLiveVoiceWsUrl(): string {
 }
 
 export const aiClient = {
-  getStatus: () => aiRequest<AiStatusResponse>('/ai/status'),
+  getStatus: (tone?: Personality) => aiRequest<AiStatusResponse>('/ai/status' + (tone ? '?personality='+tone : '')),
 
   getSettings: () => aiRequest<{ settings: AiUserSettings }>('/ai/settings'),
 

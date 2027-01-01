@@ -1,12 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  applyAllowanceUpdate,
   cents,
+  applyRollover, rolloverState,
   goals,
   goalKey,
   day,
   entries,
   ledgerKey,
+  money,
   newExpense,
   positiveMoney,
   put,
@@ -14,7 +17,6 @@ import {
 } from '../ledger';
 import { db } from '../db/database';
 import { authMiddleware, AuthedRequest } from '../middleware/auth';
-import { invalidateUserAmbient } from '../ai/agents/insightAgent';
 
 const router = Router();
 
@@ -47,11 +49,6 @@ router.post('/', (req: AuthedRequest, res) => {
   const emoji = Object.hasOwn(categoryEmojis, category) ? categoryEmojis[category] : '✨';
   const entry = newExpense(id, amount, category, note || category, emoji);
   db.transaction(() => put(id, ledgerKey(id), JSON.stringify([entry, ...entries(id)]))).immediate();
-  try {
-    invalidateUserAmbient(id);
-  } catch {
-    /* non-fatal ambient cache invalidation */
-  }
   res.json({ ...entry, note });
 });
 
@@ -70,6 +67,37 @@ router.get('/', (req: AuthedRequest, res) => {
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
     .map((t) => ({ ...t, note: t.title }));
   res.json({ month, expenses });
+});
+
+router.get('/rollover', (req: AuthedRequest, res) => {
+  res.json(rolloverState(req.userId!));
+});
+
+router.post('/rollover', (req: AuthedRequest, res) => {
+  const body = z.object({
+    anchor:z.string(), boundary:z.number().int(), closing:z.number().int(),
+    allowance:z.number().int(), choice:z.enum(['carry','credit','fresh'])
+  }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({error:'Invalid cycle choice.'});
+  const result = applyRollover.immediate(req.userId!, body.data);
+  if (!result) return res.status(409).json({error:'Your balance or cycle changed. Review the updated amounts.'});
+  res.json(result);
+});
+
+router.post('/allowance', (req: AuthedRequest, res) => {
+  const body = z.object({
+    monthlyAllowance: money,
+    currency: z.string().min(1).max(4),
+    effectiveDate: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/),
+    choice: z.enum(['carry', 'credit', 'fresh']).optional(),
+    expectedClosing: z.number().int().optional(),
+    expectedAllowance: z.number().int().optional(),
+    requestId: z.string().min(1).max(80).optional(),
+  }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Invalid allowance update.' });
+  const result = applyAllowanceUpdate.immediate(req.userId!, body.data);
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
+  res.json({ user: result.user, cycle: result.cycle });
 });
 
 router.get('/summary', (req: AuthedRequest, res) => {
@@ -99,11 +127,6 @@ router.delete('/:id', (req: AuthedRequest, res) => {
     .immediate();
   if (result === 409) return res.status(result).json({ error: 'Linked savings contribution.' });
   if (result === 404) return res.status(result).json({ error: 'Expense not found.' });
-  try {
-    invalidateUserAmbient(id);
-  } catch {
-    /* non-fatal ambient cache invalidation */
-  }
   res.json({ ok: true });
 });
 

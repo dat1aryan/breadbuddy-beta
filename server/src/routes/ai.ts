@@ -5,6 +5,7 @@ import { authMiddleware, type AuthedRequest } from '../middleware/auth';
 import { cancelAction, confirmAction } from '../ai/agents/actionAgent';
 import { expireStaleActions, listPendingActions } from '../ai/actionService';
 import {
+  buildUserFinancialContext,
   clearMemories,
   deleteMemory,
   getAiUserSettings,
@@ -15,7 +16,6 @@ import {
 import {
   dismissProactiveAlert,
   getAmbientInsights,
-  invalidateUserAmbient,
 } from '../ai/agents/insightAgent';
 import {
   clearAllConversations,
@@ -68,7 +68,7 @@ function requireConsent(userId: number, res: Response): boolean {
   if (!settings.consentAccepted) {
     res.status(403).json({
       error:
-        'Please enable AI Bro in Settings → AI Bro & Privacy before using AI features.',
+        'Please enable AI Bro in the AI Bro chat before using AI features.',
       code: 'CONSENT_REQUIRED' satisfies AiErrorCode,
     });
     return false;
@@ -123,8 +123,23 @@ function parseSlotsParam(raw: unknown): AmbientSlot[] {
 
 // ── 1. Status & Settings (Always allowed, no consent gate) ────────────
 
-router.get('/status', (req: AuthedRequest, res) => {
-  res.json(getAiStatus(req.userId!));
+router.get('/status', async (req: AuthedRequest, res, next) => {
+  try {
+    const id = req.userId!;
+    const tone = personalityEnum.safeParse(req.query.personality);
+    const ctx = buildUserFinancialContext(id, tone.success ? tone.data : undefined, false);
+    const status = getAiStatus(id);
+    const b = ctx.behavior;
+    const metrics = {
+      score:b.financialHealthScore, trend:b.spendTrendPct, previous:b.prev7dSpend,
+      allowance:b.allowance, spent:b.spent, remaining:b.remaining, days:b.remainingDays,
+      safeSpend:b.safeSpendDaily, used:b.budgetPctUsed, count:b.transactionCount,
+    };
+    const cached = status.settings.consentAccepted && status.settings.ambientEnabled
+      ? await getAmbientInsights(id,[...ALL_AMBIENT_SLOTS],ctx.personality,false,undefined,true,ctx)
+      : undefined;
+    res.set('Cache-Control','no-store').json({...status, metrics, cached, tone:ctx.personality});
+  } catch (error) { next(error); }
 });
 
 router.get('/settings', (req: AuthedRequest, res) => {
@@ -431,7 +446,6 @@ router.post('/ambient/refresh', async (req: AuthedRequest, res) => {
     return res.status(400).json({ error: 'Invalid ambient refresh parameters.' });
   }
 
-  invalidateUserAmbient(userId);
   const settings = getAiUserSettings(userId);
   if (!settings.ambientEnabled) {
     return res.json({ ok: true, slots: {}, alerts: [], disabled: true });

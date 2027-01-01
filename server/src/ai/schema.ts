@@ -103,6 +103,13 @@ export function initAiSchema(db: Database.Database): void {
       FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE SET NULL
     );
 
+    CREATE TRIGGER IF NOT EXISTS cancel_deleted_chat_actions
+    BEFORE DELETE ON ai_conversations
+    BEGIN
+      UPDATE ai_pending_actions SET status = 'cancelled', resolved_at = datetime('now')
+      WHERE conversation_id = OLD.id AND user_id = OLD.user_id AND status = 'pending';
+    END;
+
     CREATE TABLE IF NOT EXISTS ai_usage_ledger (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,

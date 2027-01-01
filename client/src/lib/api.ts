@@ -48,7 +48,37 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+export interface CycleState {
+  anchor: string;
+  boundary: number;
+  closing: number;
+  currentBalance?: number;
+  allowance: number;
+  offset: number;
+  due: boolean;
+  reason?: 'cycle' | 'allowance';
+  previousAllowance?: number;
+  effectiveDate?: string;
+  scheduled?: { allowance: number; effectiveDate: string } | null;
+}
+
 export const api = {
+  cycleStatus: () => request<CycleState>('/expenses/rollover'),
+  rollover: (state:CycleState,choice:string) => request<CycleState>('/expenses/rollover',{
+    method:'POST', body:JSON.stringify({...state,choice}),
+  }),
+  updateAllowance: (body: {
+    monthlyAllowance: number;
+    currency: string;
+    effectiveDate: string;
+    choice?: 'carry' | 'credit' | 'fresh';
+    expectedClosing?: number;
+    expectedAllowance?: number;
+    requestId?: string;
+  }) => request<{ user: User; cycle: CycleState }>('/expenses/allowance', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
   signup: (body: { email: string; password: string; name: string; monthlyAllowance?: number }) =>
     request<{ token: string; user: User }>('/auth/signup', { method: 'POST', body: JSON.stringify(body) }),
 
@@ -72,7 +102,6 @@ export const api = {
 
   deleteExpense: (id: number) => request<{ ok: boolean }>(`/expenses/${id}`, { method: 'DELETE' }),
 
-  sendChat: (message: string) => request<{ content: string; intent: string }>('/chat/message', { method: 'POST', body: JSON.stringify({ message }) }),
 
   getChatHistory: () => request<{ messages: ChatMessage[] }>('/chat/history'),
 

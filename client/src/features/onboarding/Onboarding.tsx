@@ -144,6 +144,7 @@ export default function Onboarding() {
   const targetCustomRef = useRef<HTMLInputElement>(null);
   const [preferredPayments, setPreferredPayments] = useState<string[]>(Array.isArray(draft.preferredPayments) ? draft.preferredPayments.filter(v => typeof v === 'string') : []);
   const [aiPersonality, setAiPersonality] = useState<'bestie' | 'professional' | 'coach' | 'calm'>(draft.aiPersonality === 'professional' || draft.aiPersonality === 'coach' || draft.aiPersonality === 'calm' ? draft.aiPersonality : 'bestie');
+  const [aiConsent, setAiConsent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Lists for datalist autocompletes
@@ -289,7 +290,7 @@ export default function Onboarding() {
         name: preferredName.trim(), avatar, country, birthday, college, shortBio,
         monthlyAllowance: Number(monthlyIncome), currency: selectedCurrency,
         primaryGoal: goal, goalEmoji: primaryGoal === 'custom' ? '✨' : primaryGoalEmoji,
-        targetAmount: Number(targetAmount), preferredPayments, aiPersonality,
+        targetAmount: Number(targetAmount), preferredPayments, aiPersonality, aiConsent,
       });
       const updatedUser = await api.me();
       if (updatedUser.id !== user.id || !updatedUser.isOnboarded) throw Error('Setup incomplete');
@@ -940,7 +941,11 @@ export default function Onboarding() {
                 </div>
 
                 <p className="text-[10px] text-center text-bb-text-muted max-w-xs mx-auto leading-relaxed font-semibold">
-                  You're ready to start building healthier financial habits.
+                  <span className="block text-left mb-2">By entering BreadBuddy, you agree to use your own records and review financial changes before confirming. AI suggestions may be inaccurate.</span>
+                  <label className="flex gap-2 text-left cursor-pointer">
+                    <input type="checkbox" checked={aiConsent} onChange={e => setAiConsent(e.target.checked)} />
+                    Use AI Bro (optional). Gemini receives relevant account data, chat and voice input to personalize replies.
+                  </label>
                 </p>
               </motion.div>
             )}

@@ -133,13 +133,13 @@ export function buildHonestUnavailableNotice(
   if (code === 'CONSENT_REQUIRED') {
     switch (personality) {
       case 'professional':
-        return 'AI Bro is currently turned off. Enable it in Settings → AI Bro & Privacy to continue.';
+        return 'AI Bro is currently turned off. Enable it in the AI Bro chat to continue.';
       case 'coach':
-        return 'Quick timeout — switch on AI Bro in Settings → AI Bro & Privacy first so I can get in the game with you.';
+        return 'Quick timeout — switch on AI Bro in the AI Bro chat first so I can get in the game with you.';
       case 'calm':
-        return 'Whenever you feel ready, enable AI Bro in Settings → AI Bro & Privacy and I\'ll be right here.';
+        return 'Whenever you feel ready, enable AI Bro in the AI Bro chat and I\'ll be right here.';
       default:
-        return 'Hold up bestie — turn on AI Bro in Settings → AI Bro & Privacy first so I can jump in for you.';
+        return 'Hold up bestie — turn on AI Bro in the AI Bro chat first so I can jump in for you.';
     }
   }
 

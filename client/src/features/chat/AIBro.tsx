@@ -1,3 +1,4 @@
+import { InsightState } from '../../components/ui/AiPulseIndicator';
 import { progressionEngine } from '../../engines/progressionEngine';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -8,24 +9,22 @@ import {
   TrendingUp,
   AlertCircle,
   HelpCircle,
-  ArrowRight,
-  User as UserIcon,
   Mic,
   PhoneCall,
   Square,
   X,
   Plus,
+  History,
+  Trash2,
   Loader2,
   Wrench,
   ShieldCheck,
   WifiOff,
 } from 'lucide-react';
 import { User } from '../../lib/types';
-import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
-import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
-import { StatBlock } from '../../components/ui/StatBlock';
+import { Drawer } from '../../components/ui/Drawer';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { EmptyState } from '../../components/feedback/EmptyState';
 import { useToast } from '../../hooks/useToast';
@@ -51,19 +50,15 @@ import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import { ActionConfirmCard } from './components/ActionConfirmCard';
 import { LiveVoiceModal } from './components/LiveVoiceModal';
 import { AiPulseIndicator, LiveStatus } from '../../components/ui/AiPulseIndicator';
+import { buildConversationTimeline, TimelineMessage } from './timeline';
 
 interface AIBroProps {
   user: User;
 }
 
-interface UiChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  createdAt: string;
-  streaming?: boolean;
-  error?: boolean;
-}
+import { ChatMarkdown } from './components/ChatMarkdown';
+
+type UiChatMessage = TimelineMessage;
 
 interface ActiveToolPill {
   tool: string;
@@ -96,15 +91,6 @@ const TOOL_DISPLAY_LABELS: Record<string, string> = {
   delete_subscription: 'Preparing subscription delete…',
   update_ai_personality: 'Preparing personality switch…',
 };
-
-const DEFAULT_PROMPTS = [
-  'Log ₹180 for coffee under food.',
-  'Change my saving goal target.',
-  'Remove my latest transaction.',
-  'Update my monthly allowance.',
-  'Roast my top spending category.',
-  'Can I afford a ₹500 treat today?',
-];
 
 function flushLocalSyncBeforeAction(): Promise<void> {
   return new Promise((resolve) => {
@@ -147,15 +133,31 @@ export function AIBro({ user }: AIBroProps) {
   const [loading, setLoading] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [toolPills, setToolPills] = useState<ActiveToolPill[]>([]);
-  const [suggestedPrompts, setSuggestedPrompts] = useState<string[]>(DEFAULT_PROMPTS);
   const [chatBannerError, setChatBannerError] = useState<string | null>(null);
   const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isLiveVoiceOpen, setIsLiveVoiceOpen] = useState(false);
+  const [threadToDelete, setThreadToDelete] = useState<{ id: string; title: string } | null>(null);
+  const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const lastInputModeRef = useRef<'text' | 'voice_note'>('text');
+  const voiceReloadTimerRef = useRef<number | null>(null);
+
+  const resolveCategoryEmoji = useCallback(
+    (category: string): string | undefined => {
+      const key = category.trim().toLowerCase();
+      if (!key) return undefined;
+      const cats = financeEngine.getCategories(userId);
+      const matched = cats.find(
+        (c) => c.value.toLowerCase() === key || c.label.toLowerCase() === key
+      );
+      return matched?.emoji || undefined;
+    },
+    [userId]
+  );
 
   // Keep local personality synchronized with ambient context
   useEffect(() => {
@@ -173,22 +175,34 @@ export function AIBro({ user }: AIBroProps) {
   );
 
   // Load latest conversation from SQLite on mount / userId change
-  const loadLatestConversation = useCallback(async () => {
+  const [threads, setThreads] = useState<{id:string; title:string}[]>([]);
+  const historyRequest = useRef(0);
+  const loadLatestConversation = useCallback(async (id?: string) => {
+    const request = ++historyRequest.current;
     setLoadingHistory(true);
     setChatBannerError(null);
     try {
       const { conversations } = await aiClient.listConversations();
+      if (request !== historyRequest.current) return;
+      setThreads(conversations);
       if (conversations && conversations.length > 0) {
-        const latest = conversations[0];
-        setConversationId(latest.id);
+        const latest = conversations.find(t => t.id === id) ?? conversations[0];
         const detail = await aiClient.getConversationMessages(latest.id);
+        if (request !== historyRequest.current) return;
+        setConversationId(latest.id);
+        setInput('');
         const mapped: UiChatMessage[] = (detail.messages || [])
           .filter((m: AiMessage) => m.role === 'user' || m.role === 'assistant')
           .map((m: AiMessage) => ({
             id: m.id,
+            actionIds: [m.pendingActionId, ...(m.toolCalls ?? []).map(call =>
+              (call as {pendingActionId?: string} | null)?.pendingActionId
+            )].filter((id): id is string => !!id),
             role: m.role === 'user' ? 'user' : 'assistant',
             content: m.content,
             createdAt: m.createdAt,
+            intent: m.intent,
+            route: m.route,
           }));
         setMessages(mapped);
         setPendingActions(detail.pendingActions || []);
@@ -205,11 +219,15 @@ export function AIBro({ user }: AIBroProps) {
         setChatBannerError(err.message);
       }
     } finally {
-      setLoadingHistory(false);
+      if (request === historyRequest.current) setLoadingHistory(false);
     }
   }, []);
 
   useEffect(() => {
+    setMessages([]);
+    setPendingActions([]);
+    setThreads([]);
+    setConversationId(undefined);
     void loadLatestConversation();
   }, [userId, loadLatestConversation]);
 
@@ -227,10 +245,13 @@ export function AIBro({ user }: AIBroProps) {
     }
   }, [messages, loading, toolPills, pendingActions]);
 
-  // Abort in-flight SSE stream on unmount
+  // Abort in-flight SSE stream & clear timers on unmount
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      if (voiceReloadTimerRef.current !== null) {
+        window.clearTimeout(voiceReloadTimerRef.current);
+      }
     };
   }, []);
 
@@ -249,12 +270,8 @@ export function AIBro({ user }: AIBroProps) {
     },
   });
 
-  // Pull ambient welcome & prompts when Gemini returns them
+  // Pull ambient welcome when available
   const chatWelcome = extractChatWelcomeSlot(ambient?.slots.chat_welcome);
-  const activePrompts =
-    chatWelcome?.suggestedPrompts && chatWelcome.suggestedPrompts.length > 0
-      ? chatWelcome.suggestedPrompts
-      : suggestedPrompts;
 
   const handlePersonalitySwitch = (p: Personality) => {
     setActivePersonality(p);
@@ -273,17 +290,8 @@ export function AIBro({ user }: AIBroProps) {
     setPendingActions([]);
     setMessages([]);
     setConversationId(undefined);
-    setSuggestedPrompts(DEFAULT_PROMPTS);
-    try {
-      if (!isConsentNeeded && !isAiOffline) {
-        const res = await aiClient.createConversation({ personality: activePersonality });
-        if (res.conversation?.id) {
-          setConversationId(res.conversation.id);
-        }
-      }
-    } catch {
-      // Conversation will be created automatically on first message
-    }
+    setInput('');
+    setIsHistoryOpen(false);
   };
 
   const clearHistoryConfirm = async () => {
@@ -292,10 +300,10 @@ export function AIBro({ user }: AIBroProps) {
     setToolPills([]);
     try {
       await aiClient.clearConversations();
+      setThreads([]);
       setConversationId(undefined);
       setMessages([]);
       setPendingActions([]);
-      setSuggestedPrompts(DEFAULT_PROMPTS);
       toast.success('Chat history cleared.');
     } catch (err) {
       toast.error(err instanceof AiApiError ? err.message : 'Could not clear chat history.');
@@ -304,7 +312,34 @@ export function AIBro({ user }: AIBroProps) {
     }
   };
 
+  const deleteThreadConfirm = async () => {
+    const target = threadToDelete;
+    if (!target || deletingThreadId) return;
+    setDeletingThreadId(target.id);
+    try {
+      await aiClient.deleteConversation(target.id);
+      setThreads((prev) => prev.filter((t) => t.id !== target.id));
+      if (target.id === conversationId) {
+        abortRef.current?.abort();
+        setLoading(false);
+        setToolPills([]);
+        setChatBannerError(null);
+        setPendingActions([]);
+        setMessages([]);
+        setConversationId(undefined);
+        setInput('');
+      }
+      toast.success('Conversation deleted.');
+    } catch (err) {
+      toast.error(err instanceof AiApiError ? err.message : 'Could not delete conversation.');
+    } finally {
+      setDeletingThreadId(null);
+      setThreadToDelete(null);
+    }
+  };
+
   const sendMessage = async (rawText: string) => {
+    if (loadingHistory) return;
     const text = rawText.trim();
     if (!text || loading) return;
 
@@ -354,6 +389,7 @@ export function AIBro({ user }: AIBroProps) {
           onMeta: (meta) => {
             if (meta.conversationId) {
               setConversationId(meta.conversationId);
+              setThreads(prev => [{id:meta.conversationId, title:prev.find(t=>t.id===meta.conversationId)?.title || text.slice(0,60)}, ...prev.filter(t=>t.id!==meta.conversationId)]);
             }
           },
           onToolStart: ({ tool, label }) => {
@@ -379,8 +415,13 @@ export function AIBro({ user }: AIBroProps) {
           },
           onActionProposed: ({ action }) => {
             setPendingActions((prev) => {
-              const filtered = prev.filter((a) => a.id !== action.id);
-              return [...filtered, action];
+              const idx = prev.findIndex((a) => a.id === action.id);
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = { ...prev[idx], ...action, createdAt: prev[idx].createdAt || action.createdAt };
+                return next;
+              }
+              return [...prev, action];
             });
           },
           onDone: (res) => {
@@ -393,8 +434,11 @@ export function AIBro({ user }: AIBroProps) {
                   ? {
                       id: res.message?.id || assistantMsgId,
                       role: 'assistant',
+                      actionIds: res.pendingActions?.map((a) => a.id),
                       content: finalContent,
                       createdAt: res.message?.createdAt || nowIso,
+                      intent: res.message?.intent,
+                      route: res.message?.route,
                       streaming: false,
                     }
                   : m
@@ -402,13 +446,17 @@ export function AIBro({ user }: AIBroProps) {
             );
             if (Array.isArray(res.pendingActions) && res.pendingActions.length > 0) {
               setPendingActions((prev) => {
-                const map = new Map(prev.map((a) => [a.id, a]));
-                for (const act of res.pendingActions) map.set(act.id, act);
-                return Array.from(map.values());
+                const next = [...prev];
+                for (const act of res.pendingActions) {
+                  const idx = next.findIndex((a) => a.id === act.id);
+                  if (idx >= 0) {
+                    next[idx] = { ...next[idx], ...act, createdAt: next[idx].createdAt || act.createdAt };
+                  } else {
+                    next.push(act);
+                  }
+                }
+                return next;
               });
-            }
-            if (Array.isArray(res.suggestedPrompts) && res.suggestedPrompts.length > 0) {
-              setSuggestedPrompts(res.suggestedPrompts);
             }
             try {
               progressionEngine.record(userId, 'chat_with_bro');
@@ -490,13 +538,24 @@ export function AIBro({ user }: AIBroProps) {
       await flushLocalSyncBeforeAction();
       const res = await aiClient.confirmAction(action.id, action.argsHash);
       setPendingActions((prev) =>
-        prev.map((a) => (a.id === action.id ? { ...a, ...res.action, status: 'confirmed' } : a))
+        prev.map((a) =>
+          a.id === action.id
+            ? { ...a, ...res.action, createdAt: a.createdAt || res.action.createdAt, status: 'confirmed' }
+            : a
+        )
       );
       if (res.assistantMessage) {
         const am = res.assistantMessage;
         setMessages((prev) => [
           ...prev,
-          { id: am.id, role: 'assistant', content: am.content, createdAt: am.createdAt },
+          {
+            id: am.id,
+            role: 'assistant',
+            content: am.content,
+            createdAt: am.createdAt,
+            intent: am.intent,
+            route: am.route ?? 'action_resolution',
+          },
         ]);
       }
       if (res.mutated) {
@@ -506,10 +565,29 @@ export function AIBro({ user }: AIBroProps) {
     } catch (err) {
       const msg = err instanceof AiApiError ? err.message : 'Failed to apply action.';
       toast.error(msg);
-      if (err instanceof AiApiError && err.status === 409) {
-        setPendingActions((prev) =>
-          prev.map((a) => (a.id === action.id ? { ...a, status: 'expired' } : a))
-        );
+      if (err instanceof AiApiError) {
+        if (err.action) {
+          const updated = err.action;
+          setPendingActions((prev) =>
+            prev.map((a) =>
+              a.id === action.id
+                ? { ...a, ...updated, createdAt: a.createdAt || updated.createdAt }
+                : a
+            )
+          );
+        } else if (err.status === 409) {
+          setPendingActions((prev) =>
+            prev.map((a) => (a.id === action.id ? { ...a, status: 'expired' } : a))
+          );
+        } else if (err.status === 422) {
+          setPendingActions((prev) =>
+            prev.map((a) =>
+              a.id === action.id
+                ? { ...a, status: 'failed', result: { ...(a.result || {}), error: msg } }
+                : a
+            )
+          );
+        }
       }
     } finally {
       setBusyActionId(null);
@@ -522,18 +600,40 @@ export function AIBro({ user }: AIBroProps) {
     try {
       const res = await aiClient.cancelAction(action.id);
       setPendingActions((prev) =>
-        prev.map((a) => (a.id === action.id ? { ...a, ...res.action, status: 'cancelled' } : a))
+        prev.map((a) =>
+          a.id === action.id
+            ? { ...a, ...res.action, createdAt: a.createdAt || res.action.createdAt, status: 'cancelled' }
+            : a
+        )
       );
       if (res.assistantMessage) {
         const am = res.assistantMessage;
         setMessages((prev) => [
           ...prev,
-          { id: am.id, role: 'assistant', content: am.content, createdAt: am.createdAt },
+          {
+            id: am.id,
+            role: 'assistant',
+            content: am.content,
+            createdAt: am.createdAt,
+            intent: am.intent,
+            route: am.route ?? 'action_resolution',
+          },
         ]);
       }
       toast.success('Action cancelled.');
     } catch (err) {
-      toast.error(err instanceof AiApiError ? err.message : 'Could not cancel action.');
+      const msg = err instanceof AiApiError ? err.message : 'Could not cancel action.';
+      toast.error(msg);
+      if (err instanceof AiApiError && err.action) {
+        const updated = err.action;
+        setPendingActions((prev) =>
+          prev.map((a) =>
+            a.id === action.id
+              ? { ...a, ...updated, createdAt: a.createdAt || updated.createdAt }
+              : a
+          )
+        );
+      }
     } finally {
       setBusyActionId(null);
     }
@@ -554,7 +654,7 @@ export function AIBro({ user }: AIBroProps) {
       return;
     }
     if (ambient?.status && !isVoiceAllowedBySettings) {
-      toast.error('Voice features are disabled in Settings → AI Bro & Privacy.');
+      toast.error('Voice features are disabled in Settings → AI Controls.');
       return;
     }
     setIsLiveVoiceOpen(true);
@@ -570,7 +670,7 @@ export function AIBro({ user }: AIBroProps) {
       return;
     }
     if (ambient?.status && !isVoiceAllowedBySettings) {
-      toast.error('Voice features are disabled in Settings → AI Bro & Privacy.');
+      toast.error('Voice features are disabled in Settings → AI Controls.');
       return;
     }
     if (dictation.state === 'recording') {
@@ -582,47 +682,46 @@ export function AIBro({ user }: AIBroProps) {
 
   // Deterministic calculations for Right Sidebar Budget Status (ALWAYS accurate)
   const summary = financeEngine.getSummary(userId, user.monthlyAllowance || 0, currency);
-  const spent = summary.spent;
-  const allowance = summary.allowance;
-  const remaining = summary.remaining;
+  const metrics = ambient?.status?.metrics;
+  const {spent, allowance, remaining} = metrics ?? summary;
   const pct = allowance > 0 ? Math.round((spent / allowance) * 100) : 0;
-  const healthScore = Math.max(0, Math.min(100, Math.round(100 - pct)));
+  const healthScore = metrics?.score ?? 100 - pct;
   const isCritical = pct >= 80 || healthScore <= 20;
 
-  let statusText = '';
-  let statusColor = '';
   let statusDotClass = '';
+  let statusTextClass = '';
   if (isCritical) {
-    statusText = 'Allowance almost exhausted! Slow down!';
-    statusColor = 'text-bb-coral border-bb-coral/40 bg-bb-coral/10';
+    statusTextClass = 'text-bb-coral';
     statusDotClass =
-      'w-3 h-3 rounded-full bg-gradient-to-b from-[#FCA5A5] via-[#EF4444] to-[#B91C1C] shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)] flex-shrink-0';
+      'w-2.5 h-2.5 rounded-full bg-gradient-to-b from-[#FCA5A5] via-[#EF4444] to-[#B91C1C] shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)] flex-shrink-0';
   } else if (pct > 50) {
-    statusText = 'Watch your spending this week.';
-    statusColor = 'text-amber-400 border-amber-400/40 bg-amber-400/10';
+    statusTextClass = 'text-amber-400';
     statusDotClass =
-      'w-3 h-3 rounded-full bg-gradient-to-b from-[#FDE047] via-[#EAB308] to-[#CA8A04] shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)] flex-shrink-0';
+      'w-2.5 h-2.5 rounded-full bg-gradient-to-b from-[#FDE047] via-[#EAB308] to-[#CA8A04] shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)] flex-shrink-0';
   } else {
-    statusText = "You're comfortably within budget.";
-    statusColor = 'text-bb-lime border-bb-lime/30 bg-bb-lime/10';
+    statusTextClass = 'text-bb-lime';
     statusDotClass =
-      'w-3 h-3 rounded-full bg-gradient-to-b from-[#6EE7B7] via-[#34D399] to-[#047857] shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)] flex-shrink-0';
+      'w-2.5 h-2.5 rounded-full bg-gradient-to-b from-[#6EE7B7] via-[#34D399] to-[#047857] shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)] flex-shrink-0';
   }
 
   // Live Ambient Slots for Right Panel
   const liveBudgetStatus = extractBudgetStatusSlot(ambient?.slots.budget_status);
   const liveIntelCards = extractFinancialIntelSlot(ambient?.slots.financial_intelligence);
+  const firstName = (user.name || 'bestie').trim().split(/\s+/)[0] || 'bestie';
+  const timeline = buildConversationTimeline(messages, pendingActions);
+
   const txCount = financeEngine.getTransactionsForCycle(userId).length;
+  const controlsDisabled = loading || loadingHistory || !!busyActionId;
 
   return (
-    <div className="space-y-6">
-      {/* 1. Hero Banner */}
-      <Card accent="violet" glassy className="p-5 md:p-7 select-none">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="space-y-5">
+      {/* 1. Minimal Header */}
+      <div className="rounded-2xl bg-[#16141F]/90 border border-white/[0.08] px-5 py-4 sm:px-6 sm:py-5 select-none">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-xl md:text-2xl font-display font-black tracking-tight text-bb-text-primary flex items-center gap-2 flex-wrap">
-              <span className="w-8 h-8 rounded-lg bg-bb-violet/20 border border-bb-violet/30 flex items-center justify-center flex-shrink-0">
-                <MessageSquare size={18} className="text-bb-violet" aria-hidden="true" />
+              <span className="w-8 h-8 rounded-xl bg-bb-violet/15 border border-bb-violet/30 flex items-center justify-center flex-shrink-0">
+                <MessageSquare size={17} className="text-bb-violet" aria-hidden="true" />
               </span>
               <span>AI Bro</span>
               {ambient?.isLiveAvailable ? (
@@ -640,39 +739,41 @@ export function AIBro({ user }: AIBroProps) {
                 </Badge>
               ) : null}
             </h1>
-            <p className="text-xs md:text-sm text-bb-text-secondary mt-1.5 max-w-xl font-semibold leading-relaxed">
-              Your personal AI money companion. Chat, dictate, talk live, and confirm smart financial actions.
+            <p className="text-xs sm:text-[13px] text-bb-text-secondary mt-1 max-w-xl leading-relaxed">
+              Your money, your rules. Just ask AI Bro to manage, modify, and make sense of your finances.
             </p>
           </div>
-          <div className="flex items-center gap-2 flex-wrap self-start md:self-center">
-            <Button
-              variant="secondary"
-              size="sm"
+          <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+            <button
+              type="button"
+              disabled={controlsDisabled}
               onClick={handleNewChat}
-              leftIcon={<Plus size={12} />}
-              className="font-mono"
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/[0.05] border border-white/[0.1] text-bb-text-primary hover:bg-white/[0.1] transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
             >
-              new chat
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={() => setIsClearConfirmOpen(true)}
-              className="font-mono"
+              <Plus size={14} />
+              <span>New Chat</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Chat history"
+              disabled={controlsDisabled}
+              onClick={() => setIsHistoryOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/[0.05] border border-white/[0.1] text-bb-text-primary hover:bg-white/[0.1] transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
             >
-              clear history
-            </Button>
+              <History size={14} />
+              <span>History</span>
+            </button>
           </div>
         </div>
-      </Card>
+      </div>
 
       {/* Consent / Offline Honest Status Banners */}
       {isConsentNeeded && (
-        <div className="p-4 rounded-bb-sm bg-bb-surface border-2 border-bb-violet shadow-[4px_4px_0px_0px_#000] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="p-4 rounded-2xl bg-[#16141F]/90 border border-bb-violet/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
             <ShieldCheck size={18} className="text-bb-violet shrink-0 mt-0.5" />
             <div className="space-y-0.5">
-              <p className="text-xs font-black uppercase tracking-wider font-mono text-bb-text-primary">
+              <p className="text-xs font-bold text-bb-text-primary">
                 Enable AI Bro
               </p>
               <p className="text-xs text-bb-text-secondary leading-relaxed">
@@ -692,10 +793,10 @@ export function AIBro({ user }: AIBroProps) {
       )}
 
       {!isConsentNeeded && isAiOffline && (
-        <div className="p-4 rounded-bb-sm bg-bb-coral/10 border-2 border-bb-coral/50 flex items-start gap-3">
+        <div className="p-4 rounded-2xl bg-bb-coral/10 border border-bb-coral/40 flex items-start gap-3">
           <WifiOff size={17} className="text-bb-coral shrink-0 mt-0.5" />
           <div className="space-y-0.5">
-            <p className="text-xs font-black uppercase tracking-wider font-mono text-bb-coral">
+            <p className="text-xs font-bold text-bb-coral">
               AI Bro is offline right now
             </p>
             <p className="text-xs text-bb-text-secondary leading-relaxed">
@@ -706,132 +807,133 @@ export function AIBro({ user }: AIBroProps) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full items-start">
-        {/* LEFT: AI Chat Interface */}
-        <Card accent="none" glassy className="lg:col-span-7 p-4 sm:p-6 flex flex-col h-[580px] sm:h-[600px]">
-          {/* Header */}
-          <div className="flex items-center justify-between border-b-2 border-bb-border pb-3 mb-3 select-none gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Bot size={18} className="text-bb-violet shrink-0" />
-              <h2 className="text-xs font-bold text-bb-text-primary uppercase tracking-wider font-mono truncate">
-                Chat Room
-              </h2>
-            </div>
-            {ambient?.status?.models?.fast && ambient.isLiveAvailable && (
-              <span className="text-[9px] font-mono text-bb-text-muted uppercase truncate">
-                {ambient.status.models.fast}
-              </span>
-            )}
-          </div>
-
-          {/* 4-Personality Switcher */}
-          <div className="flex gap-1.5 mb-3 flex-shrink-0 flex-wrap">
-            {(['bestie', 'professional', 'coach', 'calm'] as const).map((p) => {
-              const labels: Record<Personality, string> = {
-                bestie: '💅',
-                professional: '💼',
-                coach: '🚀',
-                calm: '🧘',
-              };
-              return (
-                <Button
-                  key={p}
-                  variant={activePersonality === p ? 'danger' : 'secondary'}
-                  size="sm"
-                  className="text-[9px] px-2.5 py-1"
-                  onClick={() => handlePersonalitySwitch(p)}
-                >
-                  {labels[p]} {p}
-                </Button>
-              );
-            })}
-          </div>
-
-          {/* Suggested Questions when starting a conversation */}
-          {messages.length === 0 && !loadingHistory && !isConsentNeeded && !isAiOffline && (
-            <div className="mb-3 flex-shrink-0">
-              <p className="text-[9px] text-bb-text-muted font-bold uppercase tracking-wider mb-2 font-mono select-none">
-                Suggested Questions
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {activePrompts.slice(0, 6).map((q, i) => (
-                  <Button
-                    key={i}
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void sendMessage(q)}
-                    className="text-[10px] py-1.5 px-2.5"
-                    rightIcon={<ArrowRight size={10} />}
-                  >
-                    {q}
-                  </Button>
-                ))}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 w-full items-start">
+        {/* LEFT: Clean Minimal Chat Interface */}
+        <section className="lg:col-span-7 rounded-2xl bg-[#16141F]/90 border border-white/[0.08] p-4 sm:p-6 flex flex-col h-[580px] sm:h-[620px]">
+          {/* Header & Personality Pills */}
+          <div className="border-b border-white/[0.06] pb-3.5 mb-3 space-y-3 select-none flex-shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Bot size={16} className="text-bb-violet shrink-0" />
+                <h2 className="text-xs font-semibold text-bb-text-primary uppercase tracking-wider font-mono truncate">
+                  Chat Room
+                </h2>
               </div>
             </div>
-          )}
 
-          {/* Conversation History */}
-          <div ref={chatContainerRef} className="flex-1 min-h-0 overflow-y-auto space-y-3.5 pr-1 mb-3 scrollbar-thin">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(['bestie', 'professional', 'coach', 'calm'] as const).map((p) => {
+                const labels: Record<Personality, string> = {
+                  bestie: '💅',
+                  professional: '💼',
+                  coach: '🚀',
+                  calm: '🧘',
+                };
+                const isActive = activePersonality === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => handlePersonalitySwitch(p)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold capitalize transition-colors border cursor-pointer ${
+                      isActive
+                        ? 'bg-bb-violet/20 border-bb-violet/50 text-bb-text-primary'
+                        : 'bg-white/[0.03] border-white/[0.07] text-bb-text-secondary hover:bg-white/[0.07] hover:text-bb-text-primary'
+                    }`}
+                  >
+                    <span aria-hidden="true">{labels[p]}</span>
+                    <span>{p}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Conversation Canvas */}
+          <div ref={chatContainerRef} className="flex-1 min-h-0 overflow-y-auto space-y-5 pr-1 mb-3 scrollbar-thin">
             {loadingHistory ? (
               <div className="h-full flex items-center justify-center text-bb-text-muted text-xs font-mono gap-2">
                 <Loader2 size={14} className="animate-spin text-bb-violet" />
                 <span>Loading chat history…</span>
               </div>
-            ) : messages.length === 0 ? (
-              <div className="flex gap-3 animate-bb-slide-up">
-                <div className="flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-full border-2 border-bb-border bg-bb-lime text-bb-lime-fg text-xs font-black select-none">
-                  🍞
+            ) : timeline.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8 gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-bb-violet/15 border border-bb-violet/30 flex items-center justify-center text-bb-violet">
+                  <Bot size={20} aria-hidden="true" />
                 </div>
-                <div className="max-w-[82%] px-4 py-3 rounded-bb-sm rounded-tl-none text-xs font-semibold tracking-wide leading-relaxed border-2 bg-bb-surface border-bb-border text-bb-text-primary">
+                <h3 className="text-lg sm:text-xl font-display font-extrabold tracking-tight text-bb-text-primary">
+                  Hey <span className="text-bb-lime">{firstName}</span>
+                </h3>
+                <div className="text-xs sm:text-sm text-bb-text-secondary max-w-md leading-relaxed break-words">
                   {isConsentNeeded ? (
                     <span>
-                      Enable AI Bro above to unlock AI chat, voice dictation, and real-time voice calls tailored to your{' '}
-                      <span className="uppercase font-mono text-bb-violet">{activePersonality}</span> vibe.
+                      Enable AI Bro above to unlock chat, voice dictation, and live calls tailored to your{' '}
+                      <span className="capitalize font-semibold text-bb-violet">{activePersonality}</span> vibe.
                     </span>
                   ) : isAiOffline ? (
-                    <span>
-                      AI Bro is temporarily unavailable right now. Try again shortly.
-                    </span>
+                    <span>AI Bro is temporarily unavailable right now. Try again shortly.</span>
+                  ) : !chatWelcome && (ambient?.loadingSlots || ambient?.unavailableReason) ? (
+                    <div className="flex justify-center pt-1">
+                      <InsightState slot="chat_welcome" variant="dots" />
+                    </div>
                   ) : chatWelcome?.greeting ? (
                     <span>{chatWelcome.greeting}</span>
                   ) : (
-                    <span className="text-bb-text-secondary">
-                      Start a conversation with AI Bro ({activePersonality}) — ask about your spending, affordability, goals, or dictate with the mic below.
+                    <span>
+                      Ask about your spending, goals, or upcoming bills whenever you&apos;re ready.
                     </span>
                   )}
                 </div>
               </div>
             ) : (
-              messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex gap-2.5 sm:gap-3 animate-bb-slide-up ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}
-                >
-                  <div
-                    className={`flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-full border-2 border-bb-border text-xs font-black select-none ${
-                      msg.role === 'user'
-                        ? 'bg-bb-violet text-bb-violet-fg'
-                        : 'bg-bb-lime text-bb-lime-fg'
-                    }`}
-                  >
-                    {msg.role === 'user' ? <UserIcon size={12} /> : '🍞'}
+              timeline.map((entry) => {
+                if (entry.kind === 'action') {
+                  return (
+                    <div key={entry.id} className="pl-0 sm:pl-10">
+                      <ActionConfirmCard
+                        action={entry.action}
+                        busy={busyActionId === entry.action.id}
+                        resolveCategoryEmoji={resolveCategoryEmoji}
+                        onConfirm={handleConfirmAction}
+                        onCancel={handleCancelAction}
+                      />
+                    </div>
+                  );
+                }
+                const msg = entry.message;
+                return msg.role === 'user' ? (
+                  <div key={entry.id} className="flex justify-end animate-bb-slide-up">
+                    <div className="max-w-[82%] rounded-2xl rounded-tr-sm bg-bb-violet/15 border border-bb-violet/25 px-4 py-2.5 text-[13px] leading-relaxed text-bb-text-primary whitespace-pre-wrap break-words">
+                      {msg.content}
+                    </div>
                   </div>
-                  <div
-                    className={`max-w-[80%] px-3.5 py-2.5 rounded-bb-sm text-xs font-semibold tracking-wide leading-relaxed border-2 whitespace-pre-wrap break-words ${
-                      msg.role === 'user'
-                        ? 'bg-bb-surface border-bb-violet text-bb-text-primary rounded-tr-none'
-                        : msg.error
-                        ? 'bg-bb-coral/10 border-bb-coral/50 text-bb-coral rounded-tl-none'
-                        : 'bg-bb-surface border-bb-border text-bb-text-primary rounded-tl-none'
-                    }`}
-                  >
-                    {msg.content || (msg.streaming ? '…' : '')}
-                    {msg.streaming && (
-                      <span className="inline-block w-1.5 h-3.5 ml-1 bg-bb-violet align-middle animate-pulse" />
-                    )}
+                ) : (
+                  <div key={entry.id} className="flex items-start gap-3 animate-bb-slide-up">
+                    <div className="w-7 h-7 rounded-full bg-bb-violet/15 border border-bb-violet/30 flex items-center justify-center shrink-0 mt-0.5 text-bb-violet">
+                      <Bot size={14} aria-hidden="true" />
+                    </div>
+                    <div
+                      className={`min-w-0 flex-1 text-[13px] leading-relaxed break-words ${
+                        msg.error
+                          ? 'rounded-2xl bg-bb-coral/10 border border-bb-coral/40 px-4 py-2.5 text-bb-coral'
+                          : 'text-bb-text-primary/95 pt-0.5'
+                      }`}
+                    >
+                      {msg.content ? (
+                        <ChatMarkdown content={msg.content} />
+                      ) : msg.streaming ? (
+                        '…'
+                      ) : (
+                        ''
+                      )}
+                      {msg.streaming && (
+                        <span className="inline-block w-1.5 h-3.5 ml-1 bg-bb-violet align-middle animate-pulse" />
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
 
             {/* Live tool execution pills */}
@@ -840,11 +942,11 @@ export function AIBro({ user }: AIBroProps) {
                 {toolPills.map((pill) => (
                   <span
                     key={pill.tool}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-bb-xs border text-[10px] font-mono font-bold ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-mono font-semibold ${
                       pill.status === 'running'
-                        ? 'bg-bb-violet/15 border-bb-violet/50 text-bb-violet'
+                        ? 'bg-bb-violet/15 border-bb-violet/40 text-bb-violet'
                         : pill.status === 'done'
-                        ? 'bg-bb-lime/10 border-bb-lime/40 text-bb-lime'
+                        ? 'bg-bb-lime/10 border-bb-lime/35 text-bb-lime'
                         : 'bg-bb-coral/10 border-bb-coral/40 text-bb-coral'
                     }`}
                   >
@@ -858,27 +960,12 @@ export function AIBro({ user }: AIBroProps) {
                 ))}
               </div>
             )}
-
-            {/* Inline Pending / Resolved Action Confirmation Cards */}
-            {pendingActions.length > 0 && (
-              <div className="space-y-2.5 pl-0 sm:pl-10">
-                {pendingActions.map((action) => (
-                  <ActionConfirmCard
-                    key={action.id}
-                    action={action}
-                    busy={busyActionId === action.id}
-                    onConfirm={handleConfirmAction}
-                    onCancel={handleCancelAction}
-                  />
-                ))}
-              </div>
-            )}
           </div>
 
           {/* Inline Error Strip */}
           {chatBannerError && (
-            <div className="mb-2 px-3 py-2 rounded-bb-xs bg-bb-coral/10 border border-bb-coral/40 text-[11px] text-bb-coral font-semibold flex items-center justify-between gap-2">
-              <span className="truncate">{chatBannerError}</span>
+            <div className="mb-2 px-3 py-2 rounded-xl bg-bb-coral/10 border border-bb-coral/35 text-[11px] text-bb-coral font-medium flex items-center justify-between gap-2">
+              <span className="min-w-0 break-words">{chatBannerError}</span>
               <button
                 type="button"
                 onClick={() => setChatBannerError(null)}
@@ -892,11 +979,11 @@ export function AIBro({ user }: AIBroProps) {
 
           {/* Voice Dictation Recording / Transcribing Strip */}
           {(dictation.state === 'recording' || dictation.state === 'transcribing') && (
-            <div className="mb-2.5 px-3 py-2 rounded-bb-sm bg-bb-bg border-2 border-bb-coral flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-mono font-bold text-bb-text-primary">
+            <div className="mb-2.5 px-3.5 py-2 rounded-xl bg-bb-bg/90 border border-bb-coral/50 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-mono font-semibold text-bb-text-primary">
                 {dictation.state === 'recording' ? (
                   <>
-                    <span className="w-2.5 h-2.5 rounded-full bg-bb-coral animate-pulse" />
+                    <span className="w-2 h-2 rounded-full bg-bb-coral animate-pulse" />
                     <span>Recording… {formatSeconds(dictation.durationMs)}</span>
                   </>
                 ) : (
@@ -908,33 +995,32 @@ export function AIBro({ user }: AIBroProps) {
               </div>
               {dictation.state === 'recording' && (
                 <div className="flex items-center gap-2">
-                  <Button
+                  <button
                     type="button"
-                    size="sm"
-                    variant="secondary"
                     onClick={dictation.cancelRecording}
-                    className="text-[10px] py-1 px-2.5"
+                    className="rounded-full px-3 py-1 text-[11px] font-semibold bg-white/[0.06] hover:bg-white/[0.12] text-bb-text-primary transition-colors cursor-pointer"
                   >
                     Cancel
-                  </Button>
-                  <Button
+                  </button>
+                  <button
                     type="button"
-                    size="sm"
-                    variant="primary"
                     onClick={dictation.stopAndTranscribe}
-                    leftIcon={<Square size={10} />}
-                    className="text-[10px] py-1 px-2.5"
+                    className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold bg-bb-lime text-bb-lime-fg hover:brightness-105 transition-all cursor-pointer"
                   >
-                    Stop &amp; Transcribe
-                  </Button>
+                    <Square size={10} />
+                    <span>Stop &amp; Transcribe</span>
+                  </button>
                 </div>
               )}
             </div>
           )}
 
-          {/* Composer Bar: Text Input + Dedicated Mic Dictation + Dedicated Live Voice Call + Send */}
-          <form onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2 border-t-2 border-bb-border pt-3 flex-shrink-0">
-            <Input
+          {/* Integrated Rounded Message Composer */}
+          <form
+            onSubmit={handleSubmit}
+            className="rounded-2xl bg-bb-bg/90 border border-white/[0.12] focus-within:border-bb-violet/60 px-3 py-2 min-h-[54px] flex items-center gap-2 transition-colors flex-shrink-0"
+          >
+            <input
               ref={inputRef}
               type="text"
               value={input}
@@ -947,113 +1033,120 @@ export function AIBro({ user }: AIBroProps) {
                   : 'Ask AI Bro anything or tap the mic…'
               }
               disabled={loading || dictation.state === 'transcribing'}
-              className="flex-1 min-w-0"
+              className="flex-1 min-w-0 bg-transparent px-2 py-2.5 text-sm leading-normal text-bb-text-primary placeholder:text-bb-text-secondary/80 outline-none disabled:opacity-50"
             />
 
-            {/* Voice-to-Text Dictation Button */}
-            <Button
-              type="button"
-              variant={dictation.state === 'recording' ? 'danger' : 'secondary'}
-              onClick={handleToggleDictation}
-              disabled={loading || dictation.state === 'transcribing' || !dictation.isSupported}
-              aria-label={dictation.state === 'recording' ? 'Stop and transcribe voice' : 'Voice to text dictation'}
-              title={dictation.state === 'recording' ? 'Stop & Transcribe' : 'Dictate message (Voice-to-Text)'}
-              className="px-2.5 sm:px-3 min-h-[40px] shrink-0"
-            >
-              {dictation.state === 'transcribing' ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : dictation.state === 'recording' ? (
-                <Square size={14} />
-              ) : (
-                <Mic size={14} />
-              )}
-            </Button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Voice-to-Text Dictation Button */}
+              <button
+                type="button"
+                onClick={handleToggleDictation}
+                disabled={loading || dictation.state === 'transcribing' || !dictation.isSupported}
+                aria-label={dictation.state === 'recording' ? 'Stop and transcribe voice' : 'Voice to text dictation'}
+                title={dictation.state === 'recording' ? 'Stop & Transcribe' : 'Dictate message (Voice-to-Text)'}
+                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors disabled:opacity-35 disabled:pointer-events-none cursor-pointer ${
+                  dictation.state === 'recording'
+                    ? 'bg-bb-coral text-bb-coral-fg'
+                    : 'text-bb-text-secondary hover:bg-white/[0.08] hover:text-bb-text-primary'
+                }`}
+              >
+                {dictation.state === 'transcribing' ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : dictation.state === 'recording' ? (
+                  <Square size={14} />
+                ) : (
+                  <Mic size={16} />
+                )}
+              </button>
 
-            {/* Live Voice Call Button */}
-            <Button
-              type="button"
-              variant="violet"
-              onClick={handleOpenLiveVoice}
-              disabled={loading || dictation.state === 'recording'}
-              aria-label="Start Live Voice Call with AI Bro"
-              title="Start Live Voice Call with AI Bro"
-              className="px-2.5 sm:px-3 min-h-[40px] shrink-0"
-            >
-              <PhoneCall size={14} />
-            </Button>
+              {/* Live Voice Call Button */}
+              <button
+                type="button"
+                onClick={handleOpenLiveVoice}
+                disabled={loading || dictation.state === 'recording'}
+                aria-label="Start Live Voice Call with AI Bro"
+                title="Start Live Voice Call with AI Bro"
+                className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-bb-violet bg-bb-violet/10 hover:bg-bb-violet/20 transition-colors disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+              >
+                <PhoneCall size={16} />
+              </button>
 
-            {/* Send Button */}
-            <Button
-              type="submit"
-              disabled={loading || !input.trim() || dictation.state === 'recording'}
-              variant="primary"
-              aria-label="Send message"
-              className="px-3 sm:px-4 min-h-[40px] shrink-0"
-            >
-              {loading ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-            </Button>
+              {/* Send Button */}
+              <button
+                type="submit"
+                disabled={loading || !input.trim() || dictation.state === 'recording'}
+                aria-label="Send message"
+                className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 bg-bb-lime text-bb-lime-fg hover:brightness-105 transition-all disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+              >
+                {loading ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+              </button>
+            </div>
           </form>
-        </Card>
+        </section>
 
-        {/* RIGHT: Budget Status (deterministic numbers + AI commentary) & Live Financial Intelligence */}
-        <div className="lg:col-span-5 flex flex-col gap-6 lg:h-[600px]">
-          <Card accent="none" glassy className="p-5 sm:p-6 flex-shrink-0">
-            <h3 className="text-label text-bb-text-muted mb-4 flex items-center gap-1.5 select-none">
+        {/* RIGHT: Simplified Budget Status & Clean Financial Intelligence */}
+        <div className="lg:col-span-5 flex flex-col gap-5 lg:min-h-[620px]">
+          <section className="rounded-2xl bg-[#16141F]/90 border border-white/[0.08] p-5 sm:p-6 flex-shrink-0">
+            <h3 className="text-xs font-bold text-bb-text-primary uppercase tracking-wider font-mono mb-4 flex items-center gap-1.5 select-none">
               <TrendingUp size={14} className="text-bb-violet" />
               Budget Status
             </h3>
             {allowance === 0 ? (
-              <div className="p-4 rounded-bb-sm bg-bb-surface border-2 border-bb-border text-center select-none">
-                <AlertCircle className="mx-auto mb-2 text-bb-violet" size={20} />
+              <div className="py-4 text-center select-none space-y-1.5">
+                <AlertCircle className="mx-auto text-bb-violet" size={20} />
                 <p className="text-xs font-semibold text-bb-text-primary">Allowance not set</p>
-                <p className="text-[10px] text-bb-text-muted mt-1">
+                <p className="text-[11px] text-bb-text-muted">
                   Configure your allowance on the Dashboard to activate tracker.
                 </p>
               </div>
             ) : (
-              <div className="space-y-4">
-                {/* Status Indicator Banner — concise single-line AI note with deterministic fallback */}
-                <div
-                  className={`p-3 rounded-bb-sm border-2 text-[11px] font-bold flex items-center gap-2.5 select-none ${statusColor}`}
-                >
-                  <span className={statusDotClass} />
-                  <span className="leading-snug truncate" title={liveBudgetStatus?.text || statusText}>
-                    {liveBudgetStatus?.text || statusText}
-                  </span>
+              <div className="space-y-3.5">
+                <div>
+                  <p className="text-[11px] font-medium text-bb-text-muted">Remaining Balance</p>
+                  <div className="mt-1 flex items-baseline gap-2 flex-wrap">
+                    <span
+                      className={`text-2xl sm:text-3xl font-display font-black tracking-tight ${
+                        remaining < 0 ? 'text-bb-coral' : 'text-bb-lime'
+                      }`}
+                    >
+                      {currency}{remaining.toLocaleString('en-IN')}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Deterministic Budget Numbers */}
-                <div className="grid grid-cols-2 gap-3 sm:gap-4">
-                  <StatBlock
-                    label="Allowance Used"
-                    value={`${pct}%`}
-                    sub={`${currency}${spent.toLocaleString('en-IN')} spent`}
-                    accent="violet"
-                    size="sm"
-                  />
-                  <StatBlock
-                    label="Remaining Budget"
-                    value={`${currency}${remaining.toLocaleString('en-IN')}`}
-                    sub={`of ${currency}${allowance.toLocaleString('en-IN')}`}
-                    accent={remaining < 0 ? 'coral' : 'lime'}
-                    size="sm"
-                  />
+                {/* Single-line status message */}
+                <div className={`text-xs font-medium flex items-center gap-2 select-none ${statusTextClass}`}>
+                  <span className={statusDotClass} />
+                  <span className="leading-snug min-w-0 [overflow-wrap:anywhere]" data-testid="budget-headline">
+                    {liveBudgetStatus?.text ??
+                      (ambient?.loadingSlots ? (
+                        <span className="block w-32 h-3 animate-pulse rounded bg-current opacity-20" />
+                      ) : (
+                        `${currency}${remaining.toLocaleString()} remaining`
+                      ))}
+                  </span>
                 </div>
 
                 <ProgressBar
                   percentage={pct}
-                  color={pct >= 80 ? 'coral' : pct >= 50 ? 'violet' : 'lime'}
-                  height={12}
+                  color="violet"
+                  height={14}
                   showLabel={false}
                 />
+
+                {/* Compact unboxed metrics */}
+                <div className="flex items-center justify-between gap-2 text-xs text-bb-text-secondary font-mono">
+                  <span>{currency}{spent.toLocaleString('en-IN')} spent</span>
+                  <span>{pct}% used</span>
+                </div>
               </div>
             )}
-          </Card>
+          </section>
 
-          {/* Financial Intelligence — powered by live ambient slot `financial_intelligence` */}
-          <Card accent="none" glassy className="p-5 sm:p-6 flex-1 min-h-0 flex flex-col overflow-hidden">
+          {/* Financial Intelligence — clean emoji-led rows with subtle dividers */}
+          <section className="rounded-2xl bg-[#16141F]/90 border border-white/[0.08] p-5 sm:p-6 flex-1 min-h-0 flex flex-col">
             <div className="flex items-center justify-between mb-4 flex-shrink-0 select-none">
-              <h3 className="text-label text-bb-text-muted flex items-center gap-1.5">
+              <h3 className="text-xs font-bold text-bb-text-primary uppercase tracking-wider font-mono flex items-center gap-1.5">
                 <Sparkles size={14} className="text-bb-violet" />
                 Financial Intelligence
               </h3>
@@ -1087,16 +1180,20 @@ export function AIBro({ user }: AIBroProps) {
               <EmptyState
                 accent="neutral"
                 title="Ambient Insights disabled"
-                description="Turn on Ambient Insights in Settings → AI Bro & Privacy to populate live intelligence cards."
+                description="Turn on Ambient Insights in Settings → AI Controls to populate live intelligence insights."
                 icon={<Sparkles size={24} className="text-bb-text-muted" />}
                 className="flex-1 min-h-0"
               />
             ) : liveIntelCards && liveIntelCards.length > 0 ? (
-              <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
-                {liveIntelCards.map((item, idx) => (
-                  <InsightItem key={idx} item={item} />
-                ))}
+              <div className="flex-1 min-h-0 flex flex-col justify-center py-1">
+                <div data-testid="financial-insights" className="divide-y divide-white/[0.07]">
+                  {liveIntelCards.map((item, idx) => (
+                    <InsightItem key={idx} item={item} />
+                  ))}
+                </div>
               </div>
+            ) : ambient?.slots.financial_intelligence?.fallbackUsed || ambient?.unavailableReason ? (
+              <InsightState slot="financial_intelligence" />
             ) : ambient?.loadingSlots ? (
               <div className="flex-1 flex flex-col items-center justify-center gap-2 text-bb-text-muted text-xs font-mono">
                 <Loader2 size={18} className="animate-spin text-bb-violet" />
@@ -1119,24 +1216,135 @@ export function AIBro({ user }: AIBroProps) {
                 className="flex-1 min-h-0"
               />
             )}
-          </Card>
+          </section>
         </div>
       </div>
+
+      {/* Overlay Chat History Drawer */}
+      <Drawer isOpen={isHistoryOpen} onClose={() => setIsHistoryOpen(false)} title="Chat History">
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+            <button
+              type="button"
+              disabled={controlsDisabled}
+              onClick={handleNewChat}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/[0.06] border border-white/[0.1] text-bb-text-primary hover:bg-white/[0.1] transition-colors disabled:opacity-40 cursor-pointer"
+            >
+              <Plus size={13} />
+              <span>New Chat</span>
+            </button>
+            {threads.length > 0 && (
+              <button
+                type="button"
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setIsHistoryOpen(false);
+                  setIsClearConfirmOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-bb-coral hover:bg-bb-coral/10 transition-colors disabled:opacity-40 cursor-pointer"
+              >
+                <Trash2 size={13} />
+                <span>Clear History</span>
+              </button>
+            )}
+          </div>
+
+          {threads.length === 0 ? (
+            <div className="py-12 text-center space-y-2 select-none">
+              <History size={24} className="mx-auto text-bb-text-muted" />
+              <p className="text-sm font-semibold text-bb-text-primary">No conversations yet</p>
+              <p className="text-xs text-bb-text-secondary">
+                Your chats with AI Bro will show up here.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {threads.map((t) => {
+                const isActive = t.id === conversationId;
+                const isDeleting = deletingThreadId === t.id;
+                return (
+                  <div
+                    key={t.id}
+                    className={`flex items-center gap-1 rounded-xl border transition-colors ${
+                      isActive
+                        ? 'bg-bb-violet/15 border-bb-violet/40 text-bb-text-primary'
+                        : 'bg-white/[0.02] border-transparent hover:bg-white/[0.06] text-bb-text-secondary hover:text-bb-text-primary'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      data-testid="history-thread"
+                      onClick={() => {
+                        void loadLatestConversation(t.id);
+                        setIsHistoryOpen(false);
+                      }}
+                      className="flex-1 min-w-0 text-left px-3.5 py-2.5 text-xs font-medium break-words cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bb-violet/60 rounded-xl"
+                    >
+                      {t.title}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isDeleting || Boolean(deletingThreadId)}
+                      onClick={() => {
+                        setIsHistoryOpen(false);
+                        setThreadToDelete(t);
+                      }}
+                      aria-label={`Delete conversation ${t.title}`}
+                      title="Delete conversation"
+                      className="p-1.5 mr-1.5 rounded-bb-xs text-bb-text-muted hover:text-bb-coral hover:bg-bb-coral/10 shrink-0 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bb-coral/60"
+                    >
+                      {isDeleting ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={13} />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Drawer>
 
       {/* Live Voice Call Modal */}
       <LiveVoiceModal
         isOpen={isLiveVoiceOpen}
-        onClose={() => setIsLiveVoiceOpen(false)}
+        onClose={(activeCid) => {
+          setIsLiveVoiceOpen(false);
+          const targetId = activeCid || conversationId;
+          if (targetId) {
+            if (voiceReloadTimerRef.current !== null) {
+              window.clearTimeout(voiceReloadTimerRef.current);
+            }
+            voiceReloadTimerRef.current = window.setTimeout(() => {
+              voiceReloadTimerRef.current = null;
+              void loadLatestConversation(targetId);
+            }, 140);
+          }
+        }}
         personality={activePersonality}
         conversationId={conversationId}
-        onSwitchToText={() => {
+        initialMessages={messages}
+        initialActions={pendingActions}
+        resolveCategoryEmoji={resolveCategoryEmoji}
+        onSwitchToText={(activeCid) => {
           setIsLiveVoiceOpen(false);
+          const targetId = activeCid || conversationId;
+          if (targetId) {
+            if (voiceReloadTimerRef.current !== null) {
+              window.clearTimeout(voiceReloadTimerRef.current);
+            }
+            voiceReloadTimerRef.current = window.setTimeout(() => {
+              voiceReloadTimerRef.current = null;
+              void loadLatestConversation(targetId);
+            }, 140);
+          }
           window.setTimeout(() => inputRef.current?.focus(), 60);
         }}
         onConversationIdChange={(cid) => {
           if (cid && cid !== conversationId) {
             setConversationId(cid);
-            void loadLatestConversation();
           }
         }}
       />
@@ -1149,6 +1357,23 @@ export function AIBro({ user }: AIBroProps) {
         message="Are you sure you want to delete all AI Bro chat conversations? Your saved AI memories can be managed separately in Settings."
         confirmText="Yes, clear history"
         cancelText="Cancel"
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(threadToDelete)}
+        onClose={() => {
+          if (!deletingThreadId) setThreadToDelete(null);
+        }}
+        onConfirm={() => void deleteThreadConfirm()}
+        title="Delete Conversation"
+        message={
+          threadToDelete
+            ? `Delete "${threadToDelete.title}"? Other conversations, financial records, and saved AI memories will remain unaffected.`
+            : 'Delete this conversation? Other conversations, financial records, and saved AI memories will remain unaffected.'
+        }
+        confirmText="Delete"
+        cancelText="Cancel"
+        variant="danger"
       />
     </div>
   );
@@ -1184,11 +1409,14 @@ function mergeInsightCopy(title: string, description: string): string {
 function InsightItem({ item }: { item: { title: string; description: string; emoji: string } }) {
   const text = mergeInsightCopy(item.title, item.description);
   return (
-    <div className="flex items-start gap-3 p-3 rounded-bb-sm bg-bb-bg border-2 border-bb-border">
-      <span className="text-xl select-none flex-shrink-0 leading-none mt-0.5" aria-hidden="true">
+    <div className="py-3.5 first:pt-1 last:pb-1 flex items-start gap-3">
+      <span
+        className="w-6 flex items-center justify-center text-base select-none flex-shrink-0 leading-snug pt-0.5"
+        aria-hidden="true"
+      >
         {item.emoji}
       </span>
-      <p className="text-xs text-bb-text-secondary leading-relaxed font-sans font-medium min-w-0 break-words">
+      <p className="text-[13px] text-bb-text-secondary leading-relaxed font-sans min-w-0 break-words text-left">
         {text}
       </p>
     </div>

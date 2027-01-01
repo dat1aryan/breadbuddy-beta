@@ -1,8 +1,7 @@
 import { BookOpen, WifiOff, Loader2 } from 'lucide-react';
 import { Card } from '../../../components/ui/Card';
 import { Badge } from '../../../components/ui/Badge';
-import { Button } from '../../../components/ui/Button';
-import { LiveStatus } from '../../../components/ui/AiPulseIndicator';
+import { LiveStatus, InsightState } from '../../../components/ui/AiPulseIndicator';
 import { EmptyState } from '../../../components/feedback/EmptyState';
 import { financeEngine } from '../../../lib/financeEngine';
 import { extractMoneyStorySlot, useAmbientInsights } from '../../../hooks/useAmbientInsights';
@@ -20,6 +19,7 @@ export function MoneyStory({ userId, allowance }: MoneyStoryProps) {
     ambient && !ambient.statusLoading && (!ambient.status || !ambient.status.configured || !ambient.status.enabled)
   );
 
+  if (ambient?.consentRequired) return null;
   if (transactions.length === 0) {
     return (
       <Card accent="violet" glassy className="p-5 flex flex-col justify-between h-full">
@@ -70,25 +70,11 @@ export function MoneyStory({ userId, allowance }: MoneyStoryProps) {
             {liveStoryPoints.slice(0, 3).map((pt, idx) => (
               <div key={idx} className="flex items-start gap-3 p-3 rounded-bb-sm bg-bb-bg border-2 border-bb-border">
                 <span className="text-xl select-none flex-shrink-0">{pt.emoji}</span>
-                <p className="text-xs text-bb-text-secondary leading-relaxed font-sans font-medium">
+                <p className="text-xs text-bb-text-secondary leading-relaxed font-sans font-medium min-w-0 break-words">
                   {pt.text}
                 </p>
               </div>
             ))}
-          </div>
-        ) : ambient?.consentRequired ? (
-          <div className="p-4 rounded-bb-sm bg-bb-bg border-2 border-bb-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <p className="text-xs font-bold text-bb-text-primary">
-                Personalized AI Money Story is paused
-              </p>
-              <p className="text-xs text-bb-text-secondary leading-relaxed">
-                {transactions.length} transactions logged this cycle ({spentPercent}% of allowance used). Enable AI Bro to generate your custom narrative.
-              </p>
-            </div>
-            <Button size="sm" variant="primary" onClick={() => ambient.openConsentModal()} className="shrink-0 self-start sm:self-center">
-              Enable AI Bro
-            </Button>
           </div>
         ) : isOffline ? (
           <div className="p-4 rounded-bb-sm bg-bb-bg border-2 border-bb-border space-y-2">
@@ -101,9 +87,9 @@ export function MoneyStory({ userId, allowance }: MoneyStoryProps) {
           </div>
         ) : ambient?.ambientDisabledByUser ? (
           <div className="p-4 rounded-bb-sm bg-bb-bg border-2 border-bb-border text-xs text-bb-text-muted font-semibold">
-            Ambient insights are disabled in Settings &rarr; AI Bro &amp; Privacy. ({transactions.length} transactions logged this cycle.)
+            Ambient insights are disabled in Settings &rarr; AI Controls. ({transactions.length} transactions logged this cycle.)
           </div>
-        ) : (
+        ) : ambient?.unavailableReason ? <InsightState slot="money_story" /> : (
           <div className="py-8 flex items-center justify-center gap-2 text-xs font-mono text-bb-text-muted">
             <Loader2 size={14} className="animate-spin text-bb-violet" />
             <span>Writing your Money Story…</span>

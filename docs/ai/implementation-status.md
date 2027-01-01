@@ -22,7 +22,7 @@ This document tracks requirement-by-requirement implementation status across Bre
 | **Ambient Intelligence (11 Slots, Caching, Proactive Alerts & Event Invalidation)** | Implemented | `server/src/ai/agents/insightAgent.ts`, `routes/{expenses,goals,kv}.ts` (`invalidateUserAmbient`), `client/src/hooks/useAmbientInsights.ts`, all dashboard/goals/header/chat UI widgets | `tests/ai-voice-ambient.test.cjs` (11-slot batch, fingerprint cache, alert dismissal, expense/goal/KV invalidation) |
 | **Server-to-Client Mutation Refresh (`breadbuddy-ai-mutated`)** | Implemented | `client/src/components/Dashboard.tsx` (pre-action flush, `api.me()`, `sync.retry()`, event fan-out, post-pull progression) | Verified in frontend TypeScript build/lint (`client/src/components/Dashboard.tsx`, `AIBro.tsx`, `useLiveVoice.ts`) |
 | **Settings -> AI Bro & Privacy Controls** | Implemented | `client/src/features/settings/Settings.tsx` (`'ai'` tab: master toggle, grouped memory/ambient/voice switches, fixed 30-day retention policy via `AI_DATA_RETENTION_DAYS`, collapsible Manage AI Memories, clear memories/chat history) | Verified via API tests (`settings`, `memories`, `conversations`, retention cleanup & dedup) & client build/lint |
-| **Backward Compatibility (Existing Routes, KV Allowlist & Offline Engine)** | Preserved | `client/src/lib/aiBroEngine.ts`, `client/src/repositories/sync.ts`, `/api/expenses`, `/api/goals`, `/api/auth`, `/api/kv`, `/api/chat` untouched in contract | Existing 42 tests in `tests/{ledger,phase1,subscriptions,sync}.test.cjs` |
+| Chat migration | Complete | Legacy message requests redirect to the Gemini endpoint. Archived messages remain readable. | AI and ledger regression suites |
 | **Complete AI Documentation (16 Files)** | Implemented | `docs/ai/*.md` (12 core docs) + `docs/ai/tones/*.md` (4 tone guides) | Grounded directly in inspected production source code |
 
 ---
@@ -30,7 +30,7 @@ This document tracks requirement-by-requirement implementation status across Bre
 ## 2. Verification Boundaries: Automated vs. Live Hardware/API
 
 ### Verified Deterministically in Automated CI (`npm test`, `npm run build`, `client lint`)
-- All 42 pre-existing backend/sync/subscription/progression tests (`tests/ledger.test.cjs`, `tests/phase1.test.cjs`, `tests/subscriptions.test.cjs`, `tests/sync.test.cjs`).
+- All 42 pre-existing backend/sync/subscription/progression tests (`tests/ledger.test.cjs`, `tests/product-regressions.test.cjs`, `tests/subscriptions.test.cjs`, `tests/sync.test.cjs`).
 - All 15 permanent AI test suites across `tests/ai-engine.test.cjs` (6 tests), `tests/ai-tools-security.test.cjs` (4 tests), and `tests/ai-voice-ambient.test.cjs` (5 tests) running against a disposable temporary SQLite database and injected test transport (`setGeminiTransportForTesting`)—never modifying `server/data/breadbuddy.db` or mocking production code paths.
 - TypeScript compilation of `server/` (`tsc -p tsconfig.json`) and Vite production bundle + ESLint of `client/`.
 

@@ -80,6 +80,38 @@ export function extractTextSlot(entry?: AmbientSlotEntry): string | null {
   return null;
 }
 
+// Use a different model-supplied field when two sections repeat the same sentence.
+export function distinctDashboardCopy(slots: Partial<Record<AmbientSlot, AmbientSlotEntry>>) {
+  const result = { ...slots };
+  const seen = new Set<string>();
+  const fields = {
+    dashboard_greeting: ['subline'],
+    financial_health_tip: ['description', 'focusAction'],
+    safe_spend_nudge: ['nudge'],
+    daily_motivation: ['quote'],
+    companion_insight: ['text'],
+  } as const;
+  for (const [key, options] of Object.entries(fields)) {
+    const slot = key as AmbientSlot;
+    const entry = result[slot];
+    const payload = asRecord(entry?.payload);
+    if (!entry || !payload || entry.fallbackUsed) continue;
+    let chosen = '';
+    for (const field of options) {
+      const text = payload[field];
+      if (typeof text !== 'string') continue;
+      const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      chosen = text;
+      break;
+    }
+    if (chosen) result[slot] = {...entry, payload:{...payload, [options[0]]:chosen}};
+    else delete result[slot];
+  }
+  return result;
+}
+
 export function extractGreetingSlot(entry?: AmbientSlotEntry): GreetingPayload | null {
   if (!entry || entry.fallbackUsed) return null;
   const p = entry.payload;
@@ -153,12 +185,7 @@ export function extractBudgetStatusSlot(entry?: AmbientSlotEntry): BudgetStatusP
   const tone =
     (typeof obj.status === 'string' ? obj.status : undefined) ||
     (typeof obj.tone === 'string' ? obj.tone : undefined);
-  const oneLiner =
-    detail && detail.length <= 80
-      ? detail
-      : headline && headline.length <= 80
-        ? headline
-        : (detail || headline || '').split(/(?<=[.!?])\s+/)[0].slice(0, 80);
+  const oneLiner = [headline, detail].find(line => line && line.length <= 56 && !/…|\.\.\./.test(line));
   if (!oneLiner) return null;
   return { headline, text: oneLiner, tone };
 }
@@ -191,7 +218,7 @@ export function extractFinancialIntelSlot(entry?: AmbientSlotEntry): FinancialIn
   // Also include behavioral patterns returned alongside insights
   if (recRoot && Array.isArray(recRoot.patterns)) {
     for (const pat of recRoot.patterns) {
-      if (cards.length >= 4) break;
+      if (cards.length >= 3) break;
       const rec = asRecord(pat);
       if (!rec) continue;
       const label = typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : '';
@@ -201,7 +228,7 @@ export function extractFinancialIntelSlot(entry?: AmbientSlotEntry): FinancialIn
     }
   }
 
-  return cards.length > 0 ? cards.slice(0, 4) : null;
+  return cards.length > 0 ? cards.filter((card, i) => cards.findIndex(other => other.title.toLowerCase() === card.title.toLowerCase() || other.description === card.description) === i).slice(0, 3) : null;
 }
 
 export function extractChatWelcomeSlot(entry?: AmbientSlotEntry): ChatWelcomePayload | null {
@@ -241,7 +268,8 @@ export interface AmbientAIContextValue {
   slots: Partial<Record<AmbientSlot, AmbientSlotEntry>>;
   alerts: ProactiveAlert[];
   loadingSlots: boolean;
-  requestSlots: (slotList: AmbientSlot[], force?: boolean) => void;
+  pending: AmbientSlot[];
+  requestSlots: (slotList: AmbientSlot[], force?: boolean) => () => void;
   refreshAmbient: (force?: boolean) => Promise<void>;
   refreshStatus: () => Promise<AiStatusResponse | null>;
   dismissAlert: (alertId: string) => Promise<void>;
@@ -279,11 +307,13 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
   const [isConsentModalOpen, setIsConsentModalOpen] = useState(false);
 
   const cacheRef = useRef<Map<string, CacheBucket>>(new Map());
-  const activeSlotsRef = useRef<Set<AmbientSlot>>(new Set());
+  const activeSlotsRef = useRef(new Map<AmbientSlot,number>());
+  const generation = useRef(0);
+  const [pending, setPending] = useState<AmbientSlot[]>([]);
   const queuedSlotsRef = useRef<Set<AmbientSlot>>(new Set());
   const forceQueuedRef = useRef(false);
   const flushTimerRef = useRef<number | null>(null);
-  const inFlightRef = useRef<Set<string>>(new Set());
+  const inFlightRef = useRef(new Map<string,AmbientSlot[]>());
   const statusRef = useRef<AiStatusResponse | null>(null);
   const personalityRef = useRef<Personality>(personality);
   personalityRef.current = personality;
@@ -308,9 +338,18 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
   );
 
   const refreshStatus = useCallback(async (): Promise<AiStatusResponse | null> => {
+    const version = ++generation.current;
+    const tone = personalityRef.current;
+    const key = userId + ':' + tone;
     setStatusLoading(true);
     try {
-      const nextStatus = await aiClient.getStatus();
+      const nextStatus = await aiClient.getStatus(tone);
+      if (version !== generation.current || tone !== personalityRef.current) return null;
+      if (nextStatus.cached) {
+        cacheRef.current.set(key, nextStatus.cached);
+        setSlots(nextStatus.cached.slots);
+        setAlerts(nextStatus.cached.alerts);
+      }
       statusRef.current = nextStatus;
       setStatus(nextStatus);
       if (!nextStatus.settings.consentAccepted || !nextStatus.settings.ambientEnabled) {
@@ -334,6 +373,7 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
       }
       return nextStatus;
     } catch (err) {
+      if (version !== generation.current) return null;
       const msg =
         err instanceof AiApiError
           ? err.message
@@ -341,13 +381,13 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
       setUnavailableReason(msg);
       return null;
     } finally {
-      setStatusLoading(false);
+      if (version === generation.current) setStatusLoading(false);
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void refreshStatus();
-  }, [userId, refreshStatus]);
+  }, [userId, personality, refreshStatus]);
 
   // Restore cached bucket when personality or user changes
   useEffect(() => {
@@ -363,33 +403,28 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
   const fetchBatch = useCallback(
     async (batch: AmbientSlot[], force: boolean, targetPersonality: Personality) => {
       const curStatus = statusRef.current;
-      if (!curStatus) return;
+      if (!curStatus || curStatus.tone !== targetPersonality) return;
       if (!curStatus.configured || !curStatus.enabled) return;
       if (curStatus.consentRequired || !curStatus.settings.consentAccepted) return;
       if (!curStatus.settings.ambientEnabled) return;
 
       const key = `${userId}:${targetPersonality}`;
       const bucket = cacheRef.current.get(key) || { slots: {}, alerts: [] };
-      const now = Date.now();
-
-      const needed = force
-        ? batch
-        : batch.filter((s) => {
-            const existing = bucket.slots[s];
-            if (!existing) return true;
-            const exp = Date.parse(existing.expiresAt);
-            return Number.isNaN(exp) || exp <= now;
-          });
-
+      const prefix = generation.current + ':' + key + ':';
+      const running = [...inFlightRef.current].filter(([k]) => k.startsWith(prefix)).flatMap(([,slots])=>slots);
+      const needed = batch.filter(slot => !running.includes(slot) && (force || !bucket.slots[slot]));
       if (needed.length === 0) return;
 
-      const dedupKey = `${key}:${needed.slice().sort().join(',')}:${force ? '1' : '0'}`;
+      const version = generation.current;
+      const dedupKey = `${version}:${key}:${needed.slice().sort().join(',')}:${force ? '1' : '0'}`;
       if (inFlightRef.current.has(dedupKey)) return;
-      inFlightRef.current.add(dedupKey);
+      inFlightRef.current.set(dedupKey,needed);
+      setPending(prev => [...new Set([...prev,...needed])]);
       setLoadingSlots(true);
 
       try {
         const res = await aiClient.getAmbient(needed, targetPersonality, force);
+        if (version !== generation.current || targetPersonality !== personalityRef.current) return;
         const latestBucket = cacheRef.current.get(key) || { slots: {}, alerts: [] };
         const mergedSlots = { ...latestBucket.slots, ...res.slots };
         const nextAlerts = Array.isArray(res.alerts) ? res.alerts : latestBucket.alerts;
@@ -398,9 +433,12 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
         if (personalityRef.current === targetPersonality) {
           setSlots(mergedSlots);
           setAlerts(nextAlerts);
-          setUnavailableReason(null);
+          setUnavailableReason(needed.some(s => !mergedSlots[s] || mergedSlots[s]?.fallbackUsed)
+            ? 'Some insights are unavailable.' : null);
         }
       } catch (err) {
+        if (version !== generation.current) return;
+        setUnavailableReason('Could not load insights.');
         if (err instanceof AiApiError) {
           if (err.status === 429) {
             setUnavailableReason('AI Bro hit a temporary rate limit — try again in a moment.');
@@ -412,6 +450,7 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
         }
       } finally {
         inFlightRef.current.delete(dedupKey);
+        setPending([...inFlightRef.current.values()].flat());
         if (inFlightRef.current.size === 0) {
           setLoadingSlots(false);
         }
@@ -426,24 +465,31 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
     }
     flushTimerRef.current = window.setTimeout(() => {
       flushTimerRef.current = null;
-      const toFetch = Array.from(queuedSlotsRef.current);
+      const toFetch = Array.from(queuedSlotsRef.current).filter(s => activeSlotsRef.current.has(s));
       const force = forceQueuedRef.current;
       queuedSlotsRef.current.clear();
       forceQueuedRef.current = false;
       if (toFetch.length > 0) {
         void fetchBatch(toFetch, force, personalityRef.current);
       }
-    }, 200);
+    }, 30);
   }, [fetchBatch]);
 
   const requestSlots = useCallback(
     (slotList: AmbientSlot[], force = false) => {
       for (const s of slotList) {
-        activeSlotsRef.current.add(s);
+        activeSlotsRef.current.set(s,(activeSlotsRef.current.get(s) ?? 0)+1);
         queuedSlotsRef.current.add(s);
       }
       if (force) forceQueuedRef.current = true;
       scheduleFlush();
+      return () => {
+        for (const s of slotList) {
+          const count = activeSlotsRef.current.get(s) ?? 0;
+          if (count <= 1) activeSlotsRef.current.delete(s);
+          else activeSlotsRef.current.set(s,count-1);
+        }
+      };
     },
     [scheduleFlush]
   );
@@ -454,22 +500,18 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
     if (!status.configured || !status.enabled || status.consentRequired || !status.settings.consentAccepted || !status.settings.ambientEnabled) {
       return;
     }
-    const active = Array.from(activeSlotsRef.current);
-    if (active.length > 0) {
-      requestSlots(active, false);
-    }
-  }, [status, personality, requestSlots]);
+    for (const s of activeSlotsRef.current.keys()) queuedSlotsRef.current.add(s);
+    scheduleFlush();
+  }, [status, personality, scheduleFlush]);
 
   const refreshAmbient = useCallback(
     async (force = true) => {
-      const active = Array.from(activeSlotsRef.current);
-      if (active.length === 0) return;
-      if (force) {
-        cacheRef.current.delete(`${userId}:${personalityRef.current}`);
-      }
-      await fetchBatch(active, force, personalityRef.current);
+      const active = Array.from(activeSlotsRef.current.keys());
+      if (!statusRef.current || !force) { await refreshStatus(); return; }
+      const failed = active.filter(s => !slots[s] || slots[s]?.fallbackUsed);
+      if (failed.length) await fetchBatch(failed, true, personalityRef.current);
     },
-    [userId, fetchBatch]
+    [slots, refreshStatus, fetchBatch]
   );
 
   // Listen for financial updates, AI mutations, and external personality changes
@@ -479,7 +521,7 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       debounceTimer = window.setTimeout(() => {
         debounceTimer = null;
-        void refreshAmbient(false);
+        void refreshStatus();
       }, 350);
     };
 
@@ -497,19 +539,23 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
       }
     };
 
+    window.addEventListener('budget-committed', scheduleRefresh);
+    window.addEventListener('budget-day-changed', scheduleRefresh);
     window.addEventListener(AI_MUTATED_EVENT, scheduleRefresh);
-    window.addEventListener('finance-updated', scheduleRefresh);
+
     window.addEventListener(PERSONALITY_CHANGED_EVENT, handlePersonalityEvent);
     window.addEventListener('breadbuddy-settings-updated', handleSettingsUpdated);
 
     return () => {
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      window.removeEventListener('budget-committed', scheduleRefresh);
+      window.removeEventListener('budget-day-changed', scheduleRefresh);
       window.removeEventListener(AI_MUTATED_EVENT, scheduleRefresh);
-      window.removeEventListener('finance-updated', scheduleRefresh);
+
       window.removeEventListener(PERSONALITY_CHANGED_EVENT, handlePersonalityEvent);
       window.removeEventListener('breadbuddy-settings-updated', handleSettingsUpdated);
     };
-  }, [userId, refreshAmbient]);
+  }, [userId, refreshStatus]);
 
   useEffect(() => {
     return () => {
@@ -536,19 +582,13 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
   const acceptConsent = useCallback(async (): Promise<boolean> => {
     try {
       await aiClient.updateSettings({ consentAccepted: true });
-      const next = await refreshStatus();
+      await refreshStatus();
       setIsConsentModalOpen(false);
-      if (next && next.configured && next.enabled && next.settings.ambientEnabled) {
-        const active = Array.from(activeSlotsRef.current);
-        if (active.length > 0) {
-          void fetchBatch(active, true, personalityRef.current);
-        }
-      }
       return true;
     } catch {
       return false;
     }
-  }, [refreshStatus, fetchBatch]);
+  }, [refreshStatus]);
 
   const consentRequired = Boolean(status && (status.consentRequired || !status.settings.consentAccepted));
   const ambientDisabledByUser = Boolean(status && status.settings.consentAccepted && !status.settings.ambientEnabled);
@@ -567,7 +607,8 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
       unavailableReason,
       personality,
       setPersonality,
-      slots,
+      pending,
+      slots: distinctDashboardCopy(slots),
       alerts,
       loadingSlots,
       requestSlots,
@@ -589,6 +630,7 @@ export function AmbientAIProvider({ userId, children }: AmbientAIProviderProps) 
       unavailableReason,
       personality,
       setPersonality,
+      pending,
       slots,
       alerts,
       loadingSlots,
@@ -610,15 +652,14 @@ export function useAmbientAI(): AmbientAIContextValue | null {
 
 export function useAmbientInsights(requestedSlots?: AmbientSlot[]) {
   const ctx = useContext(AmbientAIContext);
-  const slotKey = requestedSlots ? requestedSlots.join(',') : '';
-
+  const slotKey = requestedSlots?.join(',') ?? '';
+  const subscribe = ctx?.requestSlots;
   useEffect(() => {
-    if (!ctx || !slotKey) return;
-    const list = slotKey.split(',').filter(Boolean) as AmbientSlot[];
-    if (list.length > 0) {
-      ctx.requestSlots(list, false);
-    }
-  }, [ctx, slotKey]);
-
+    if (subscribe && slotKey) return subscribe(slotKey.split(',') as AmbientSlot[]);
+  }, [subscribe, slotKey]);
+  if (ctx && requestedSlots) return {
+    ...ctx,
+    loadingSlots: requestedSlots.some(s => ctx.pending.includes(s)) || ctx.statusLoading,
+  };
   return ctx;
 }

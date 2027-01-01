@@ -1,3 +1,4 @@
+import { InsightState, AiPulseIndicator } from '../../../components/ui/AiPulseIndicator';
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Sparkles, Trophy, Sun, CloudSun, CloudRain, CloudLightning, ArrowRight, Wallet, Plus, Target, Flame } from 'lucide-react';
@@ -9,9 +10,7 @@ import { xpEngine } from '../../../engines/xpEngine';
 import { financeEngine } from '../../../lib/financeEngine';
 import { subscriptionEngine, getDaysUntilDue } from '../../../lib/subscriptionEngine';
 import { profileEngine } from '../../../lib/profileEngine';
-import { preferencesEngine } from '../../../lib/preferencesEngine';
 import { getUser } from '../../../lib/auth';
-import { getStreakContext, getStreakMessage } from '../../../utils/streakUtils';
 import { dailyBudget, isBirthdayToday } from '../../../utils/dateUtils';
 import { extractDailyBriefSlot, useAmbientInsights } from '../../../hooks/useAmbientInsights';
 
@@ -54,7 +53,7 @@ export function DailyWelcomeModal({
     return !profile.hasSeenWelcome;
   });
 
-  // Never blocks modal opening — fetches daily_brief asynchronously when open in returning mode
+  // Never blocks modal opening — fetches daily_brief asynchronously only in returning mode
   const ambient = useAmbientInsights(isOpen && !isWelcomeMode ? ['daily_brief'] : undefined);
   const liveBrief = extractDailyBriefSlot(ambient?.slots.daily_brief);
 
@@ -86,8 +85,6 @@ export function DailyWelcomeModal({
   if (!isOpen) return null;
 
   const profile = profileEngine.getProfile(userId, fallbackUser);
-  const prefs = preferencesEngine.getPreferences(userId);
-  const personality = ambient?.personality || prefs.aiBroPersonality || 'bestie';
 
   // Fetch state data
   const streak = streakEngine.getStreak(userId);
@@ -108,84 +105,16 @@ export function DailyWelcomeModal({
   if (isMorning) timeGreeting = 'Good Morning';
   else if (isAfternoon) timeGreeting = 'Good Afternoon';
   else if (isEvening) timeGreeting = 'Good Evening';
-  else timeGreeting = 'Burning the midnight oil?';
+  else timeGreeting = 'Good Night';
 
-  const bestieGreetings = [
-    `${timeGreeting === 'Burning the midnight oil?' ? 'Burning the midnight oil' : timeGreeting}`,
-    `Let's see what's baking today`,
-    `Hope today treats your wallet kindly`,
-    `Another day. Another opportunity`
-  ];
-  const coachGreetings = [
-    `${timeGreeting === 'Burning the midnight oil?' ? 'Late night check-in' : timeGreeting}`,
-    `Let's check what's baking`,
-    `Ready for another financially healthy day`,
-    `Another day. Another opportunity to secure the bag`
-  ];
-  const calmGreetings = [
-    `${timeGreeting === 'Burning the midnight oil?' ? 'Peaceful night check-in' : timeGreeting}`,
-    `Let's review today gently`,
-    `Hope today is treating you and your budget kindly`,
-    `A new day of mindful choices`
-  ];
-  const professionalGreetings = [
-    `${timeGreeting === 'Burning the midnight oil?' ? 'Late night review' : timeGreeting}`,
-    `Reviewing today's financial snapshot`,
-    `Let's analyze your metrics for today`,
-    `Ready for your daily session summary`
-  ];
-
-  let heroGreeting = '';
-  const dayIndex = now.getDate();
-  if (personality === 'coach') {
-    heroGreeting = coachGreetings[dayIndex % coachGreetings.length];
-  } else if (personality === 'calm') {
-    heroGreeting = calmGreetings[dayIndex % calmGreetings.length];
-  } else if (personality === 'professional') {
-    heroGreeting = professionalGreetings[dayIndex % professionalGreetings.length];
-  } else {
-    heroGreeting = bestieGreetings[dayIndex % bestieGreetings.length];
-  }
-
-  const todayMD = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const streakContext = getStreakContext(streak);
-
-  if (profile.birthday && profile.birthday.endsWith(todayMD)) {
-    heroGreeting = `Happy Birthday`;
-  } else if (streakContext === 'milestone_3') {
-    heroGreeting = `3-Day Warm-Up`;
-  } else if (streakContext === 'milestone_7') {
-    heroGreeting = `Seven Straight Days`;
-  } else if (streakContext === 'milestone_14') {
-    heroGreeting = `Fortnight Focus`;
-  } else if (streakContext === 'milestone_30') {
-    heroGreeting = `Thirty Days of Consistency`;
-  } else if (streakContext === 'milestone_50') {
-    heroGreeting = `Half-Century Active`;
-  } else if (streakContext === 'milestone_100') {
-    heroGreeting = `Century Club`;
-  } else if (streakContext === 'milestone_365') {
-    heroGreeting = `A Full Year Active`;
-  } else if (streakContext === 'comeback') {
-    heroGreeting = `Welcome Back`;
-  } else if (streakContext === 'personal_best') {
-    heroGreeting = `New Record Streak`;
-  }
-
-  const bakeryTaglines = [
-    "Freshly baked for today.",
-    "Today's slice of progress.",
-    "Let's see what's baking.",
-    "Fresh insights, straight from the oven.",
-    "Your financial recipe is ready."
-  ];
+  let heroGreeting = timeGreeting;
   const isBirthday = isBirthdayToday(profile.birthday);
   if (isBirthday) {
     heroGreeting = "🎂 Happy Birthday! 🎉";
   }
   const selectedTagline = isBirthday
     ? "IT'S YOUR SPECIAL DAY — TAKE A MOMENT TO CELEBRATE! 🍰"
-    : liveBrief?.tagline || bakeryTaglines[dayIndex % bakeryTaglines.length];
+    : liveBrief?.tagline ?? '';
 
   let activeGoal = null;
   if (goals.length > 0) {
@@ -196,11 +125,11 @@ export function DailyWelcomeModal({
     });
   }
 
-  const { safeSpendAmount: safeSpend } = dailyBudget(userId, remainingCash);
+  const safeSpend = ambient?.status?.metrics?.safeSpend ?? dailyBudget(userId, remainingCash).safeSpendAmount;
 
   const expenses = list.filter((t) => t.type === 'expense');
   const totalSpent = expenses.reduce((acc, t) => acc + t.amount, 0);
-  const allowance = user?.monthlyAllowance || 0;
+  const allowance = financeEngine.getSummary(userId, user?.monthlyAllowance || 0, currency).allowance;
 
   let weatherForecast: { icon: typeof Sun; title: string; desc: string; color: string } | null = null;
   if (allowance > 0 && list.length > 0) {
@@ -209,42 +138,35 @@ export function DailyWelcomeModal({
       weatherForecast = {
         icon: Sun,
         title: "☀️ Sunny",
-        desc: liveBrief?.forecastDesc || "You're comfortably within budget.",
+        desc: liveBrief?.forecastDesc ?? '',
         color: "text-amber-400 border-amber-500/20 bg-amber-500/10"
       };
     } else if (pctSpent <= 80) {
       weatherForecast = {
         icon: CloudSun,
         title: "⛅ Partly Cloudy",
-        desc: liveBrief?.forecastDesc || "Watch discretionary spending.",
+        desc: liveBrief?.forecastDesc ?? '',
         color: "text-sky-400 border-sky-500/20 bg-sky-500/10"
       };
     } else if (pctSpent <= 100) {
       weatherForecast = {
         icon: CloudRain,
         title: "🌧️ Rain Ahead",
-        desc: liveBrief?.forecastDesc || "You're approaching your budget.",
+        desc: liveBrief?.forecastDesc ?? '',
         color: "text-orange-400 border-orange-500/20 bg-orange-500/10"
       };
     } else {
       weatherForecast = {
         icon: CloudLightning,
         title: "⛈️ Storm Warning",
-        desc: liveBrief?.forecastDesc || "Today's spending is unusually high.",
+        desc: liveBrief?.forecastDesc ?? '',
         color: "text-rose-400 border-rose-500/20 bg-rose-500/10"
       };
     }
   }
 
-  const isAiOffline = Boolean(
-    ambient && !ambient.statusLoading && (!ambient.status || !ambient.status.configured || !ambient.status.enabled)
-  );
 
   const selectedSignOff = liveBrief?.signOff || '— AI Bro 🍞';
-  const fallbackReflection = isBirthday
-    ? `🎂 Happy Birthday ${displayName}! 🎉 Wishing you an incredible year ahead!`
-    : getStreakMessage(streakContext);
-
   const completedGoals = goals.filter((g) => g.current_amount >= g.target_amount);
 
   return (
@@ -261,17 +183,14 @@ export function DailyWelcomeModal({
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3 }}
-            className="shrink-0 px-12 sm:px-6 pt-6 pb-5 text-center space-y-2 border-b border-white/[0.06]"
+            className="shrink-0 px-12 sm:px-6 pt-7 pb-6 text-center space-y-1.5 border-b border-white/[0.06]"
           >
             <h1 className="text-lg sm:text-xl font-black text-white tracking-tight leading-snug">
               Welcome to BreadBuddy
             </h1>
-            <h2 className="text-2xl sm:text-3xl font-black text-bb-lime tracking-tight leading-snug uppercase [text-shadow:2px_2px_0px_#000] mt-2.5 select-none break-words px-2">
+            <h2 className="text-2xl sm:text-3xl font-black text-bb-lime tracking-tight leading-snug uppercase [text-shadow:2px_2px_0px_#000] select-none break-words px-2">
               {displayName}
             </h2>
-            <p className="text-[10px] font-mono font-black uppercase tracking-widest text-bb-violet mt-3">
-              Your financial journey starts today
-            </p>
           </motion.div>
 
           <motion.div
@@ -358,9 +277,9 @@ export function DailyWelcomeModal({
             <h2 className="text-2xl sm:text-3xl font-black text-bb-lime tracking-tight leading-snug uppercase [text-shadow:2px_2px_0px_#000] mt-2.5 select-none break-words px-2">
               {displayName}
             </h2>
-            <p className="text-[10px] font-mono font-black uppercase tracking-widest text-bb-violet mt-3">
-              {selectedTagline}
-            </p>
+            <div className="min-h-[16px] text-[10px] font-mono font-black uppercase tracking-widest text-bb-violet mt-3 flex items-center justify-center break-words text-center leading-relaxed px-2">
+              {selectedTagline || <InsightState slot="daily_brief" variant="dots" compact />}
+            </div>
           </motion.div>
 
           <motion.div
@@ -415,10 +334,10 @@ export function DailyWelcomeModal({
                 <div className={`w-8 h-8 rounded-bb-xs bg-white/[0.03] border border-white/10 flex items-center justify-center shrink-0 ${weatherForecast.color.split(' ')[2] || 'text-white'}`}>
                   <weatherForecast.icon size={16} />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <p className="text-[9px] font-black uppercase tracking-wider font-mono text-bb-text-muted">Financial Forecast</p>
-                  <p className="text-xs font-bold text-white/90 mt-0.5">
-                    {weatherForecast.title} &mdash; {weatherForecast.desc}
+                  <p className="text-xs font-bold text-white/90 mt-0.5 break-words leading-relaxed">
+                    {weatherForecast.title}{weatherForecast.desc && ' — ' + weatherForecast.desc}
                   </p>
                 </div>
               </div>
@@ -490,49 +409,31 @@ export function DailyWelcomeModal({
 
             {/* AI Bro Daily Brief Reflection */}
             <div className="p-3.5 rounded-bb-sm bg-white/[0.01] border-2 border-bb-border border-l-4 border-l-bb-violet flex flex-col gap-1.5">
-              <div className="flex items-center justify-between text-[9px] font-mono text-white/40 uppercase font-bold select-none">
-                <span className="flex items-center gap-1">
-                  <Sparkles size={10} className="text-bb-violet" />
-                  AI Bro {liveBrief?.reflection ? '• Live Brief' : ''}
+              <div className="flex items-center justify-between text-[9px] leading-none font-mono text-white/40 uppercase font-bold select-none">
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles size={10} className="text-bb-violet shrink-0" />
+                  <span>AI Bro</span>
+                  {liveBrief?.reflection && (
+                    <AiPulseIndicator size="xs" isUpdating={Boolean(ambient?.loadingSlots)} />
+                  )}
                 </span>
               </div>
-              {liveBrief?.reflection ? (
-                <>
-                  <p className="text-xs font-bold text-white/90 leading-relaxed">
-                    &ldquo;{liveBrief.reflection}&rdquo;
-                  </p>
-                  <p className="text-[8px] font-mono text-white/40 text-right font-semibold select-none">
-                    {selectedSignOff}
-                  </p>
-                </>
-              ) : ambient?.consentRequired ? (
-                <p className="text-xs font-semibold text-bb-text-secondary leading-relaxed">
-                  {fallbackReflection}{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleCloseBread();
-                      ambient.openConsentModal();
-                    }}
-                    className="text-bb-lime font-mono underline cursor-pointer"
-                  >
-                    Enable AI Bro for daily AI briefs
-                  </button>
-                </p>
-              ) : isAiOffline ? (
-                <p className="text-xs font-semibold text-bb-text-secondary leading-relaxed">
-                  {fallbackReflection}
-                </p>
-              ) : (
-                <>
-                  <p className="text-xs font-bold text-white/90 leading-relaxed">
-                    &ldquo;{fallbackReflection}&rdquo;
-                  </p>
-                  <p className="text-[8px] font-mono text-white/40 text-right font-semibold select-none">
-                    {selectedSignOff}
-                  </p>
-                </>
-              )}
+              <div className={ambient?.consentRequired || ambient?.ambientDisabledByUser ? '' : 'min-h-[3.25rem] flex flex-col justify-between gap-1.5'}>
+                {liveBrief?.reflection ? (
+                  <>
+                    <p className="text-xs font-bold text-white/90 leading-relaxed break-words">
+                      &ldquo;{liveBrief.reflection}&rdquo;
+                    </p>
+                    <p className="text-[8px] font-mono text-white/40 text-right font-semibold select-none">
+                      {selectedSignOff}
+                    </p>
+                  </>
+                ) : (
+                  <div className="min-h-[1.25rem] flex items-center">
+                    <InsightState slot="daily_brief" variant="dots" />
+                  </div>
+                )}
+              </div>
             </div>
           </motion.div>
 

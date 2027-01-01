@@ -25,6 +25,7 @@ const {
 const { handleModelToolCall } = require('../server/dist/ai/agents/actionAgent');
 const { computeArgsHash } = require('../server/dist/ai/actionService');
 const { upsertMemory } = require('../server/dist/ai/agents/contextAgent');
+const { createConversation } = require('../server/dist/ai/agents/orchestrator');
 const {
   setGeminiTransportForTesting,
   resetGeminiClientStateForTesting,
@@ -705,4 +706,43 @@ test('write tools resolve rounded float IDs, latest transaction, matchTitle, goa
     subscriptionName: 'Apple Music',
   });
   assert.equal(delSub.result.deletedSubscriptionId, subId);
+});
+
+test('custom DB category emoji propagates to add_transaction preview and getConversationMessages orders actions ASC while expiring stale ones', async () => {
+  const uid = userB.user.id;
+  put(
+    uid,
+    `breadbuddy_categories_${uid}`,
+    JSON.stringify([{ value: 'matcha', label: 'Matcha', emoji: '🍵', type: 'expense' }]),
+  );
+
+  const conv = createConversation(uid, { title: 'Timeline Ordering Test' });
+  const firstProp = await handleModelToolCall(uid, conv.id, {
+    id: 'cat-emoji-1',
+    name: 'add_transaction',
+    args: { type: 'expense', amount: 180, category: 'matcha', title: 'Iced Matcha' },
+  });
+  assert.equal(firstProp.kind, 'confirmation_required');
+  assert.equal(firstProp.pendingAction.preview.emoji, '🍵');
+
+  // Force first action to be expired
+  db.prepare(`UPDATE ai_pending_actions SET created_at = ?, expires_at = ? WHERE id = ?`).run(
+    '2026-01-01T10:00:00.000Z',
+    '2026-01-01T10:10:00.000Z',
+    firstProp.pendingAction.id,
+  );
+
+  const secondProp = await handleModelToolCall(uid, conv.id, {
+    id: 'cat-emoji-2',
+    name: 'add_transaction',
+    args: { type: 'expense', amount: 90, category: 'matcha', title: 'Hot Matcha' },
+  });
+  assert.equal(secondProp.kind, 'confirmation_required');
+
+  const detail = await api(userB, `ai/conversations/${conv.id}/messages`);
+  assert.equal(detail.pendingActions.length, 2);
+  assert.equal(detail.pendingActions[0].id, firstProp.pendingAction.id);
+  assert.equal(detail.pendingActions[0].status, 'expired');
+  assert.equal(detail.pendingActions[1].id, secondProp.pendingAction.id);
+  assert.equal(detail.pendingActions[1].status, 'pending');
 });

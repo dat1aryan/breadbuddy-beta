@@ -95,6 +95,23 @@ const nullableDateSchema = z
   .union([dateSchema, z.null()])
   .optional();
 
+function lookupStoredCategoryEmoji(userId: number, category: string): string | undefined {
+  const key = category.trim().toLowerCase();
+  if (!key) return undefined;
+  const raw = get(userId, `breadbuddy_categories_${userId}`)?.value;
+  if (!raw) return undefined;
+  const parsed = safeJsonParse<Array<{ value?: string; label?: string; emoji?: string }>>(raw, []);
+  if (!Array.isArray(parsed)) return undefined;
+  const match = parsed.find(
+    (c) =>
+      c &&
+      typeof c === 'object' &&
+      ((typeof c.value === 'string' && c.value.trim().toLowerCase() === key) ||
+        (typeof c.label === 'string' && c.label.trim().toLowerCase() === key)),
+  );
+  return typeof match?.emoji === 'string' && match.emoji.trim() ? match.emoji.trim() : undefined;
+}
+
 function emojiForCategory(category: string): string {
   const key = category.trim().toLowerCase();
   return Object.hasOwn(CATEGORY_EMOJIS, key) ? CATEGORY_EMOJIS[key] : '✨';
@@ -617,7 +634,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
           .reduce((acc, t) => acc + cents(t.amount), 0) / 100;
       const safeSpendDaily =
         cycle.remainingDays > 0 && sum.remaining > 0
-          ? round2(sum.remaining / cycle.remainingDays)
+          ? Math.floor(sum.remaining / cycle.remainingDays)
           : 0;
       const totalInflow = round2(sum.allowance + otherIncome);
       const budgetPctUsed =
@@ -850,7 +867,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
         remainingDays: cycle.remainingDays,
         safeSpendDaily:
           cycle.remainingDays > 0 && sum.remaining > 0
-            ? round2(sum.remaining / cycle.remainingDays)
+            ? Math.floor(sum.remaining / cycle.remainingDays)
             : 0,
       };
     },
@@ -988,7 +1005,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
         get(userId, `breadbuddy_prefs_${userId}`)?.value,
         {},
       );
-      const xpKv = safeJsonParse<{ totalXp?: number; currentLevelXp?: number }>(
+      const xpKv = safeJsonParse<{ level?: number; totalXp?: number; currentLevelXp?: number; xp?: number }>(
         get(userId, `breadbuddy_xp_${userId}`)?.value,
         {},
       );
@@ -1026,9 +1043,9 @@ const TOOLS_LIST: InternalToolSpec[] = [
             : [],
         },
         progress: {
-          level: Number(levelRaw || 1) || 1,
+          level: Math.max(1, Number(xpKv.level) || Number(levelRaw) || 1),
           totalXp: Number(xpKv.totalXp || 0),
-          currentLevelXp: Number(xpKv.currentLevelXp || 0),
+          currentLevelXp: Number(xpKv.currentLevelXp ?? xpKv.xp ?? 0),
           currentStreak: Number(streakKv.currentStreak || 0),
           longestStreak: Number(streakKv.longestStreak || 0),
           lastActiveDate: streakKv.lastActiveDate ?? null,
@@ -1100,11 +1117,11 @@ const TOOLS_LIST: InternalToolSpec[] = [
 
       const safeSpendDailyBefore =
         cycle.remainingDays > 0 && remainingCents > 0
-          ? round2(remainingCents / 100 / cycle.remainingDays)
+          ? Math.floor(remainingCents / 100 / cycle.remainingDays)
           : 0;
       const safeSpendDailyAfter =
         cycle.remainingDays > 0 && remainingAfterCents > 0
-          ? round2(remainingAfterCents / 100 / cycle.remainingDays)
+          ? Math.floor(remainingAfterCents / 100 / cycle.remainingDays)
           : 0;
 
       let verdict: 'comfortable' | 'tight' | 'risky' | 'unaffordable';
@@ -1511,6 +1528,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
           amount: args.amount,
           currency: prof.currency,
           category: args.category.toLowerCase(),
+          emoji: lookupStoredCategoryEmoji(userId, args.category) ?? null,
           title: args.title,
           date: txDate,
           paymentMethod: args.paymentMethod ?? 'Other',
@@ -1541,7 +1559,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
 
           const now = new Date();
           const category = args.category.trim().toLowerCase();
-          const emoji = emojiForCategory(category);
+          const emoji = lookupStoredCategoryEmoji(userId, category) ?? emojiForCategory(category);
           const base = newExpense(userId, args.amount, category, args.title.trim(), emoji);
           const isBackdated = txDate !== day(now);
           const entry: Entry = {
@@ -1636,6 +1654,13 @@ const TOOLS_LIST: InternalToolSpec[] = [
         preview: {
           transactionId: existing.id,
           currentTitle: existing.title,
+          currentType: existing.type,
+          currentAmount: existing.amount,
+          currentCategory: existing.category,
+          emoji:
+            (args.category ? lookupStoredCategoryEmoji(userId, args.category) : undefined) ??
+            existing.emoji ??
+            null,
           currency: existing.currency,
           changes,
           linkedGoalId: existing.goalId ?? null,
@@ -1659,7 +1684,9 @@ const TOOLS_LIST: InternalToolSpec[] = [
             ...previous,
             amount: args.amount ?? previous.amount,
             category: nextCategory,
-            emoji: args.category ? emojiForCategory(nextCategory) : previous.emoji,
+            emoji: args.category
+              ? (lookupStoredCategoryEmoji(userId, nextCategory) ?? emojiForCategory(nextCategory))
+              : previous.emoji,
             title: args.title ? args.title.trim() : previous.title,
             date: args.date ?? previous.date,
             ...(args.description !== undefined ? { description: args.description.trim() } : {}),
@@ -1771,6 +1798,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
           amount: existing.amount,
           currency: existing.currency,
           category: existing.category,
+          emoji: existing.emoji || lookupStoredCategoryEmoji(userId, existing.category) || null,
           date: existing.date,
           reversesLinkedGoal: existing.goalId !== undefined,
         },
@@ -2047,6 +2075,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
         preview: {
           goalId: goal.id,
           goalTitle: goal.title,
+          emoji: goal.emoji || null,
           requestedAmount: args.amount,
           depositAmount: cappedDepositCents / 100,
           capped: cappedDepositCents < cents(args.amount),
@@ -2158,6 +2187,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
         preview: {
           goalId: goal.id,
           currentTitle: goal.title,
+          emoji: goal.emoji || null,
           currency: prof.currency,
           updates: {
             ...(args.title !== undefined ? { title: args.title } : {}),
@@ -2248,6 +2278,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
         preview: {
           goalId: goal.id,
           title: goal.title,
+          emoji: goal.emoji || null,
           currentAmount: goal.current_amount,
           targetAmount: goal.target_amount,
           currency: prof.currency,
@@ -2458,6 +2489,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
         preview: {
           subscriptionId: sub.id,
           currentName: sub.name,
+          emoji: sub.emoji || null,
           currentStatus: sub.status,
           currentAmount: sub.amount,
           currency: prof.currency,
@@ -2561,6 +2593,7 @@ const TOOLS_LIST: InternalToolSpec[] = [
         preview: {
           subscriptionId: sub.id,
           name: sub.name,
+          emoji: sub.emoji || null,
           amount: sub.amount,
           currency: prof.currency,
           frequency: sub.frequency,

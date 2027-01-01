@@ -179,11 +179,11 @@ export function Header({ user, activeTab, onLogout, onChangeTab }: HeaderProps) 
                         <Badge variant={isWarning ? 'coral' : isCelebration ? 'lime' : 'violet'} size="sm">
                           <Sparkles size={9} /> AI Bro
                         </Badge>
-                        <h4 className="text-xs font-display font-extrabold tracking-wide text-bb-text-primary truncate">
+                        <h4 className="text-xs font-display font-extrabold tracking-wide text-bb-text-primary break-words leading-snug">
                           {alert.emoji ? `${alert.emoji} ` : ''}{alert.title}
                         </h4>
                       </div>
-                      <p className="text-[11px] leading-normal font-sans font-semibold text-bb-text-secondary">
+                      <p className="text-[11px] leading-normal font-sans font-semibold text-bb-text-secondary break-words">
                         {alert.message}
                       </p>
                       {alert.createdAt && (

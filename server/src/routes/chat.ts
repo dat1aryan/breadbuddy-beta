@@ -1,44 +1,20 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import { db } from '../db/database';
 import { authMiddleware, AuthedRequest } from '../middleware/auth';
-import { chat, QUICK_PROMPTS } from '../ai/chatbot';
-
 const router = Router();
+const QUICK_PROMPTS = [
+  'How much have I spent this month? 💸',
+  'Where is my money going? 📊',
+  'Can I afford ₹500? 🤔',
+  'When will I run out of money? 🔮',
+  'Bestie give me 3 saving tips ✨',
+  'Hyp me up bestie 💖',
+  'Girl math a ₹2000 dress 👗',
+  'Am I doing okay this month? 🥺',
+];
 
-// BUG 10: Maximum chat messages stored per user — prevents unbounded DB growth
-const MAX_CHAT_MESSAGES_PER_USER = 500;
-
-const messageSchema = z.object({
-  message: z.string().min(1).max(500),
-});
-
-router.post('/message', authMiddleware, (req: AuthedRequest, res) => {
-  const parsed = messageSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Empty message bestie.' });
-  const userId = req.userId!;
-  const reply = chat(parsed.data.message, userId);
-  db.prepare(
-    'INSERT INTO chat_messages (user_id, role, content, intent) VALUES (?, ?, ?, ?)'
-  ).run(userId, 'user', parsed.data.message, null);
-  db.prepare(
-    'INSERT INTO chat_messages (user_id, role, content, intent) VALUES (?, ?, ?, ?)'
-  ).run(userId, 'bro', reply.content, reply.intent);
-
-  // Prune oldest messages when user exceeds limit.
-  // Keeps the most recent MAX_CHAT_MESSAGES_PER_USER rows per user.
-  db.prepare(
-    `DELETE FROM chat_messages
-     WHERE user_id = ? AND id NOT IN (
-       SELECT id FROM chat_messages
-       WHERE user_id = ?
-       ORDER BY id DESC
-       LIMIT ?
-     )`
-  ).run(userId, userId, MAX_CHAT_MESSAGES_PER_USER);
-
-  res.json(reply);
-});
+// Keep the read-only archive available. New messages use the consent-gated AI route.
+router.post('/message', authMiddleware, (_req, res) => res.redirect(307, '/api/ai/chat'));
 
 router.get('/history', authMiddleware, (req: AuthedRequest, res) => {
   const rows = db

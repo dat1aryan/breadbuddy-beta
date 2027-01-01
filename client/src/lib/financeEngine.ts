@@ -134,7 +134,9 @@ export const financeEngine = {
       .filter((t) => t.category !== 'parents')
       .reduce((acc, t) => acc + Math.round(t.amount * 100), 0);
 
-    const effectiveAllowance = Math.round(allowance * 100) + parentIncome;
+    const anchor = localStorage.getItem(`breadbuddy_cycle_start_${userId}`) || '';
+    const offset = Number(localStorage.getItem(`bb_opening_delta_${userId}_${anchor}`)) || 0;
+    const effectiveAllowance = Math.round(allowance * 100) + offset + parentIncome;
 
     const remaining = effectiveAllowance + otherIncome - spent;
 

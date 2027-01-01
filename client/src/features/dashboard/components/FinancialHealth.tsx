@@ -3,7 +3,7 @@ import { Card } from '../../../components/ui/Card';
 import { Badge, BadgeVariant } from '../../../components/ui/Badge';
 import { ProgressBar } from '../../../components/ui/ProgressBar';
 import { AiPulseIndicator } from '../../../components/ui/AiPulseIndicator';
-import { financeEngine } from '../../../lib/financeEngine';
+import { InsightState } from '../../../components/ui/AiPulseIndicator';
 import { extractTextSlot, useAmbientInsights } from '../../../hooks/useAmbientInsights';
 
 interface FinancialHealthProps {
@@ -11,12 +11,17 @@ interface FinancialHealthProps {
   allowance: number;
 }
 
-export function FinancialHealth({ userId, allowance }: FinancialHealthProps) {
+export function FinancialHealth({ allowance }: FinancialHealthProps) {
   const ambient = useAmbientInsights(['financial_health_tip']);
   const liveTip = extractTextSlot(ambient?.slots.financial_health_tip);
   const isUpdating = Boolean(ambient?.loadingSlots);
-  const transactions = financeEngine.getTransactionsForCycle(userId);
-  const expenses = transactions.filter((t) => t.type === 'expense');
+  const metrics = ambient?.status?.metrics;
+  if (!metrics) return (
+    <Card accent="violet" glassy className="p-5 min-h-40">
+      <h3 className="text-xs font-bold uppercase">Financial Health</h3>
+      <InsightState slot="financial_health_tip" />
+    </Card>
+  );
 
   if (allowance <= 0) {
     return (
@@ -40,50 +45,21 @@ export function FinancialHealth({ userId, allowance }: FinancialHealthProps) {
     );
   }
 
-  const totalSpent = expenses.reduce((acc, t) => acc + t.amount, 0);
-  const spentPercent = allowance > 0 ? (totalSpent / allowance) * 100 : 0;
-  const score = Math.max(0, Math.min(100, Math.round(100 - spentPercent)));
-
-  const now = Date.now();
-  const dayMs = 24 * 60 * 60 * 1000;
-  const last7DaysStart = now - 7 * dayMs;
-  const prev7DaysStart = now - 14 * dayMs;
-
-  let last7Spent = 0;
-  let prev7Spent = 0;
-
-  expenses.forEach((e) => {
-    const time = new Date(e.date).getTime();
-    if (time >= last7DaysStart) {
-      last7Spent += e.amount;
-    } else if (time >= prev7DaysStart) {
-      prev7Spent += e.amount;
-    }
-  });
-
-  let trend = 0;
-  if (prev7Spent > 0) {
-    trend = Math.round(((last7Spent - prev7Spent) / prev7Spent) * 100);
-  }
-
+  const {score, previous:prev7Spent, trend} = metrics;
   const isSpendingIncreased = trend > 0;
 
   let statusText = 'Excellent';
   let badgeVariant: BadgeVariant = 'violet';
-  let fallbackDescription = `${Math.round(spentPercent)}% of monthly allowance spent so far.`;
 
-  if (transactions.length === 0) {
+  if (metrics.count === 0) {
     statusText = 'Healthy';
     badgeVariant = 'violet';
-    fallbackDescription = 'No transactions recorded this month yet.';
   } else if (score <= 50 && score > 20) {
     statusText = 'Moderate';
     badgeVariant = 'paper';
-    fallbackDescription = `${Math.round(spentPercent)}% of monthly allowance used.`;
   } else if (score <= 20) {
     statusText = 'Critical';
     badgeVariant = 'coral';
-    fallbackDescription = `${Math.round(spentPercent)}% of monthly allowance used — near or over budget.`;
   }
 
   return (
@@ -121,12 +97,10 @@ export function FinancialHealth({ userId, allowance }: FinancialHealthProps) {
         {liveTip ? (
           <p className="text-xs text-bb-text-secondary leading-relaxed font-sans flex items-start gap-2">
             <AiPulseIndicator isUpdating={isUpdating} className="mt-[5px]" />
-            <span>{liveTip}</span>
+            <span className="min-w-0 break-words">{liveTip}</span>
           </p>
         ) : (
-          <p className="text-xs text-bb-text-secondary leading-relaxed font-sans">
-            {fallbackDescription}
-          </p>
+          <InsightState slot="financial_health_tip" />
         )}
       </div>
     </Card>

@@ -13,12 +13,22 @@
     "build:server": "cd server && npm run build",
     "build:client": "cd client && npm run build",
     "start": "cd server && npm start",
-    "install:all": "npm install && cd server && npm install && cd ../client && npm install"
+    "install:all": "npm ci && npm --prefix server ci --ignore-scripts && npm --prefix client ci",
+    "test:browser": "node tests/browser.e2e.cjs && node tests/ambient.e2e.cjs",
+    "verify": "npm test && npm --prefix client run lint && npm run build:client",
+    "audit:all": "npm audit && npm --prefix server audit && npm --prefix client audit"
   },
-  "keywords": ["finance", "ai", "college", "expense-tracker", "genz"],
+  "keywords": [
+    "finance",
+    "ai",
+    "college",
+    "expense-tracker",
+    "genz"
+  ],
   "author": "",
   "license": "MIT",
   "devDependencies": {
-    "concurrently": "^9.1.0"
+    "concurrently": "^9.1.0",
+    "playwright": "^1.66.1"
   }
 }

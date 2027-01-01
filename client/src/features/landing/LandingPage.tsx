@@ -276,6 +276,7 @@ export default function LandingPage() {
             <p>&copy; 2027 BreadBuddy</p>
           </div>
         </div>
+      <p className="mt-6 text-center text-sm text-white/70">Founded by Aryan Pankaj Kumar (APK)</p>
       </footer>
     </div>
   );

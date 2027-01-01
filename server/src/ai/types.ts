@@ -77,6 +77,7 @@ export interface AiConversation {
 }
 
 export interface AiToolCallRecord {
+  pendingActionId?: string;
   id?: string;
   name: string;
   args: Record<string, unknown>;
@@ -341,6 +342,7 @@ export interface BehavioralProfile {
   longestStreak: number;
   level: number;
   totalXp: number;
+  currentLevelXp?: number;
   achievementsUnlocked: number;
   transactionCount: number;
   financialHealthScore: number;
@@ -376,6 +378,7 @@ export interface UserFinancialContext {
     nextDueDate: string;
   }>;
   memories: AiMemory[];
+  domains: Record<'budget'|'ledger'|'goals'|'bills'|'profile',string>;
   dataFingerprint: string;
 }
 

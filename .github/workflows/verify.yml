@@ -1,0 +1,18 @@
+name: Verify BreadBuddy
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.10.0
+      - run: npm run install:all
+      - run: npm run verify
+      - run: npm run audit:all

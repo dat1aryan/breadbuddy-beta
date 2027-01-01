@@ -167,7 +167,7 @@ test('Excel workbook reopens with numeric rows and accurate decimal totals', (t)
   assert.equal(sheet.C9.t, 'n');
 });
 
-const { subscriptionEngine: subs, aiBroEngine } = client.exports;
+const { subscriptionEngine: subs } = client.exports;
 const subKey = 'breadbuddy_subscriptions_1';
 const music = {
   id: 73,
@@ -210,7 +210,7 @@ test('offline catch-up posts each missed bill once, notifies and syncs both list
   assert.equal(subs.reconcileSubscriptions(1, now), 0);
 });
 
-test('today’s subscription affects the balance, category totals, assistant and spreadsheet', (t) => {
+test('today’s subscription affects the balance, category totals and spreadsheet', (t) => {
   const today = getTodayDateString();
   cache.set('breadbuddy_cycle_start_1', new Date(Date.now() - 1000).toISOString());
   const sub = subs.createSubscription(1, {
@@ -227,7 +227,7 @@ test('today’s subscription affects the balance, category totals, assistant and
   assert.equal(summary.byCategory[0].total, 99);
   assert.equal(summary.byCategory[0].category, 'Bills');
   const rows = financeEngine.getTransactions(1);
-  assert.match(aiBroEngine.generateReply('can i afford 950', 1).content, /901|49/);
+  assert.equal(950 - summary.remaining, 49);
   const XLSX = require('../client/node_modules/xlsx-js-style');
   let sheet;
   t.mock.method(XLSX, 'writeFile', (book) => {

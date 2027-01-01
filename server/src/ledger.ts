@@ -168,6 +168,275 @@ export const migrateLedger = db.transaction(() => {
   db.prepare("INSERT INTO migrations VALUES('ledger-v1')").run();
 });
 
+export type RolloverChoice = 'carry' | 'credit' | 'fresh';
+
+export function rolloverAdjustment(closing: number, allowance: number, choice: RolloverChoice): number {
+  return choice === 'fresh' ? allowance - closing : choice === 'credit' ? allowance : 0;
+}
+
+// All journal amounts are integer minor units. One decision per account and boundary.
+db.exec(`CREATE TABLE IF NOT EXISTS cycle_rollovers (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  anchor TEXT NOT NULL, boundary INTEGER NOT NULL, choice TEXT NOT NULL,
+  closing INTEGER NOT NULL, allowance INTEGER NOT NULL, adjustment INTEGER NOT NULL,
+  opening INTEGER NOT NULL, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(user_id, anchor, boundary)
+)`);
+
+db.exec(`CREATE TABLE IF NOT EXISTS pending_allowance_changes (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  new_allowance INTEGER NOT NULL,
+  effective_date TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+)`);
+
+db.exec(`CREATE TABLE IF NOT EXISTS allowance_change_requests (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  recorded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(user_id, request_id)
+)`);
+
+type Journal = {boundary:number; closing:number; allowance:number; opening:number; adjustment:number; choice:RolloverChoice};
+type PendingAllowanceRow = { user_id: number; new_allowance: number; effective_date: string };
+type UserApiRow = {
+  id: number;
+  email: string;
+  name: string;
+  monthly_allowance: number;
+  currency: string;
+  vibe: string;
+  is_onboarded?: number;
+};
+
+function readUserApi(id: number) {
+  const row = db
+    .prepare('SELECT id, email, name, monthly_allowance, currency, vibe, is_onboarded FROM users WHERE id = ?')
+    .get(id) as UserApiRow;
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    monthlyAllowance: row.monthly_allowance,
+    currency: row.currency,
+    vibe: row.vibe,
+    isOnboarded: Boolean(row.is_onboarded || row.monthly_allowance > 0),
+  };
+}
+
+function cycleNetFlowsCents(id: number, anchor: string, now = new Date()): number {
+  const cycle = anchor && Number.isFinite(Date.parse(anchor)) ? budgetWindow(anchor, now) : null;
+  const month = day(now).slice(0, 7);
+  let net = 0;
+  for (const row of entries(id)) {
+    const inCycle = cycle
+      ? Date.parse(row.created_at) >= cycle.start && Date.parse(row.created_at) < cycle.end
+      : row.date.startsWith(month);
+    if (inCycle) net += (row.type === 'expense' ? -1 : 1) * cents(row.amount);
+  }
+  return net;
+}
+
+export function rolloverState(id:number, now = new Date()) {
+  const anchor = get(id, cycleKey(id))?.value || '';
+  const created = (db.prepare('SELECT created_at FROM users WHERE id=?').get(id) as {created_at:string}).created_at;
+  const since = anchor ? Date.parse(anchor) : Date.parse(created.includes('T') ? created : created.replace(' ','T')+'Z');
+  const monthStart = (d:Date) => new Date(d.getFullYear(),d.getMonth(),1).getTime();
+  const boundary = anchor ? budgetWindow(anchor,now).start : monthStart(now);
+  const first = anchor ? since : monthStart(new Date(since));
+  const previous = db.prepare(`SELECT * FROM cycle_rollovers WHERE user_id=? AND anchor=? AND boundary<=?
+    ORDER BY boundary DESC LIMIT 1`).get(id,anchor,boundary) as Journal | undefined;
+  const currentAllowance = cents(profile(id).monthly_allowance);
+  const offset = previous ? previous.opening - previous.allowance : 0;
+  const cycleDue = boundary > (previous?.boundary ?? first);
+  const pending = db.prepare('SELECT user_id, new_allowance, effective_date FROM pending_allowance_changes WHERE user_id=?')
+    .get(id) as PendingAllowanceRow | undefined;
+  const today = day(now);
+  const pendingDue = Boolean(pending && pending.effective_date <= today);
+  const due = cycleDue || pendingDue;
+
+  let currentBalance = currentAllowance + offset;
+  if (cycleDue) {
+    for (const row of entries(id)) {
+      const time = anchor ? Date.parse(row.created_at) : Date.parse(row.date+'T00:00:00');
+      if (time >= (previous?.boundary ?? first) && time < boundary)
+        currentBalance += (row.type === 'expense' ? -1 : 1) * cents(row.amount);
+    }
+  } else {
+    currentBalance += cycleNetFlowsCents(id, anchor, now);
+  }
+
+  const closing = currentBalance;
+  const allowance = pendingDue && pending ? pending.new_allowance : currentAllowance;
+  const reason: 'cycle' | 'allowance' | undefined = cycleDue ? 'cycle' : pendingDue ? 'allowance' : undefined;
+  const previousAllowance = pendingDue ? currentAllowance : undefined;
+  const effectiveDate = pendingDue && pending ? pending.effective_date : undefined;
+  const scheduled = pending && !pendingDue
+    ? { allowance: pending.new_allowance, effectiveDate: pending.effective_date }
+    : null;
+  const decision = !due && previous?.boundary === boundary ? previous : undefined;
+
+  return {
+    anchor,
+    boundary,
+    due,
+    allowance,
+    closing,
+    currentBalance,
+    offset,
+    reason,
+    previousAllowance,
+    effectiveDate,
+    scheduled,
+    decision,
+  };
+}
+
+export const applyRollover = db.transaction((id:number, expected: {
+  anchor:string; boundary:number; closing:number; allowance:number; choice:RolloverChoice
+}) => {
+  const state = rolloverState(id);
+  const {anchor,boundary,allowance,closing} = state;
+  if (anchor!==expected.anchor || boundary!==expected.boundary) return null;
+  if (!state.due) {
+    return state.decision &&
+      state.decision.choice===expected.choice &&
+      state.decision.allowance===expected.allowance &&
+      state.decision.closing===expected.closing
+      ? state
+      : null;
+  }
+  if (closing!==expected.closing || allowance!==expected.allowance) return null;
+  const adjustment = rolloverAdjustment(closing, allowance, expected.choice);
+  const targetBalance = closing + adjustment;
+  const opening = state.reason === 'allowance'
+    ? targetBalance - cycleNetFlowsCents(id, anchor)
+    : targetBalance;
+  const pending = db.prepare('SELECT user_id, new_allowance, effective_date FROM pending_allowance_changes WHERE user_id=?')
+    .get(id) as PendingAllowanceRow | undefined;
+  if (pending && pending.effective_date <= day()) {
+    db.prepare('UPDATE users SET monthly_allowance=? WHERE id=?').run(allowance / 100, id);
+    db.prepare('DELETE FROM pending_allowance_changes WHERE user_id=?').run(id);
+  }
+  db.prepare(`INSERT INTO cycle_rollovers(user_id,anchor,boundary,choice,closing,allowance,adjustment,opening)
+    VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(user_id, anchor, boundary) DO UPDATE SET
+      choice=excluded.choice,
+      closing=excluded.closing,
+      allowance=excluded.allowance,
+      adjustment=excluded.adjustment,
+      opening=excluded.opening,
+      recorded_at=CURRENT_TIMESTAMP`).run(id,anchor,boundary,expected.choice,closing,allowance,adjustment,opening);
+  return rolloverState(id);
+});
+
+export const applyAllowanceUpdate = db.transaction((id: number, input: {
+  monthlyAllowance: number;
+  currency: string;
+  effectiveDate: string;
+  choice?: RolloverChoice;
+  expectedClosing?: number;
+  expectedAllowance?: number;
+  requestId?: string;
+}) => {
+  if (input.requestId) {
+    const seen = db.prepare('SELECT 1 FROM allowance_change_requests WHERE user_id=? AND request_id=?')
+      .get(id, input.requestId);
+    if (seen) {
+      return { ok: true as const, idempotent: true, user: readUserApi(id), cycle: rolloverState(id) };
+    }
+  }
+
+  const recordRequest = () => {
+    if (input.requestId) {
+      db.prepare('INSERT OR IGNORE INTO allowance_change_requests(user_id, request_id) VALUES(?,?)')
+        .run(id, input.requestId);
+    }
+  };
+
+  const userRow = profile(id);
+  const currentAllowance = cents(userRow.monthly_allowance);
+  const newAllowance = cents(input.monthlyAllowance);
+  const state = rolloverState(id);
+
+  // Currency-only (or no allowance change): never trigger balance adjustment or cycle reset.
+  if (newAllowance === currentAllowance) {
+    if (input.currency !== userRow.currency) {
+      db.prepare('UPDATE users SET currency=? WHERE id=?').run(input.currency, id);
+    }
+    recordRequest();
+    return { ok: true as const, user: readUserApi(id), cycle: rolloverState(id) };
+  }
+
+  if (state.due) {
+    return {
+      ok: false as const,
+      status: 409 as const,
+      error: 'Please confirm your pending cycle rollover first.',
+    };
+  }
+
+  if (input.currency !== userRow.currency) {
+    db.prepare('UPDATE users SET currency=? WHERE id=?').run(input.currency, id);
+  }
+
+  // Future effective date: schedule without changing today's allowance or balance.
+  if (input.effectiveDate > day()) {
+    db.prepare(`INSERT INTO pending_allowance_changes(user_id, new_allowance, effective_date)
+      VALUES(?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        new_allowance=excluded.new_allowance,
+        effective_date=excluded.effective_date,
+        created_at=CURRENT_TIMESTAMP`).run(id, newAllowance, input.effectiveDate);
+    recordRequest();
+    return { ok: true as const, user: readUserApi(id), cycle: rolloverState(id) };
+  }
+
+  if (!input.choice || input.expectedClosing === undefined || input.expectedAllowance === undefined) {
+    return {
+      ok: false as const,
+      status: 400 as const,
+      error: 'Choose how to handle your current balance.',
+    };
+  }
+
+  if (input.expectedAllowance !== currentAllowance || input.expectedClosing !== state.currentBalance) {
+    return {
+      ok: false as const,
+      status: 409 as const,
+      error: 'Your balance or allowance changed. Review the updated amounts.',
+    };
+  }
+
+  const adjustment = rolloverAdjustment(state.currentBalance, newAllowance, input.choice);
+  const targetBalance = state.currentBalance + adjustment;
+  const netFlows = state.currentBalance - (currentAllowance + state.offset);
+  const opening = targetBalance - netFlows;
+
+  db.prepare('UPDATE users SET monthly_allowance=? WHERE id=?').run(input.monthlyAllowance, id);
+  db.prepare('DELETE FROM pending_allowance_changes WHERE user_id=?').run(id);
+  db.prepare(`INSERT INTO cycle_rollovers(user_id,anchor,boundary,choice,closing,allowance,adjustment,opening)
+    VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(user_id, anchor, boundary) DO UPDATE SET
+      choice=excluded.choice,
+      closing=excluded.closing,
+      allowance=excluded.allowance,
+      adjustment=excluded.adjustment,
+      opening=excluded.opening,
+      recorded_at=CURRENT_TIMESTAMP`).run(
+        id,
+        state.anchor,
+        state.boundary,
+        input.choice,
+        state.currentBalance,
+        newAllowance,
+        adjustment,
+        opening,
+      );
+  recordRequest();
+  return { ok: true as const, user: readUserApi(id), cycle: rolloverState(id) };
+});
+
 export function summary(id: number, requestedMonth?: string) {
   const { monthly_allowance, currency } = profile(id);
   const month = requestedMonth ?? day().slice(0, 7);
@@ -178,7 +447,11 @@ export function summary(id: number, requestedMonth?: string) {
       ? Date.parse(t.created_at) >= cycle.start && Date.parse(t.created_at) < cycle.end
       : t.date.startsWith(month),
   );
-  let allowance = cents(monthly_allowance),
+  const windowDate = requestedMonth ? new Date(month+'-01T00:00:00') : new Date();
+  const snapshot = !reset && requestedMonth
+    ? db.prepare("SELECT opening FROM cycle_rollovers WHERE user_id=? AND anchor='' AND boundary=?")
+        .get(id,windowDate.getTime()) as {opening:number} | undefined : undefined;
+  let allowance = snapshot?.opening ?? (cents(monthly_allowance) + (requestedMonth ? 0 : rolloverState(id).offset)),
     income = 0,
     spent = 0;
   const categories = new Map<string, { category: string; total: number; count: number; emoji: string }>();

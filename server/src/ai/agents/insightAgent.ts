@@ -24,55 +24,55 @@ import { redactOutputSecrets } from './safetyAgent';
 
 const slotSchemas: Record<AmbientSlot, z.ZodTypeAny> = {
   companion_insight: z.object({
-    text: z.string().min(8).max(260),
+    text: z.string().min(8).max(200),
     emoji: z.string().min(1).max(8),
     tone: z.enum(['positive', 'caution', 'roast', 'supportive']),
   }),
   daily_motivation: z.object({
-    quote: z.string().min(8).max(220),
-    tag: z.string().min(2).max(40),
+    quote: z.string().min(8).max(145),
+    tag: z.string().min(2).max(36),
     emoji: z.string().min(1).max(8),
   }),
   dashboard_greeting: z.object({
-    greeting: z.string().min(4).max(110),
-    subline: z.string().min(6).max(160),
+    greeting: z.string().min(4).max(60),
+    subline: z.string().min(6).max(100),
   }),
   money_story: z.object({
     points: z
       .array(
         z.object({
           emoji: z.string().min(1).max(8),
-          text: z.string().min(8).max(180),
+          text: z.string().min(8).max(170),
         }),
       )
       .min(2)
       .max(3),
   }),
   financial_health_tip: z.object({
-    description: z.string().min(10).max(220),
-    focusAction: z.string().min(6).max(140),
+    description: z.string().min(10).max(165),
+    focusAction: z.string().min(6).max(115),
   }),
   safe_spend_nudge: z.object({
-    nudge: z.string().min(8).max(180),
+    nudge: z.string().min(8).max(125),
     emoji: z.string().min(1).max(8),
   }),
   daily_brief: z.object({
-    tagline: z.string().min(6).max(120),
-    forecastDesc: z.string().min(10).max(220),
-    reflection: z.string().min(10).max(240),
-    signOff: z.string().min(4).max(100),
+    tagline: z.string().min(6).max(80),
+    forecastDesc: z.string().min(10).max(130),
+    reflection: z.string().min(10).max(200),
+    signOff: z.string().min(4).max(64),
   }),
   budget_status: z.object({
-    headline: z.string().min(4).max(80),
-    detail: z.string().min(8).max(110),
+    headline: z.string().min(4).max(60),
+    detail: z.string().min(8).max(100),
     status: z.enum(['chill', 'watch', 'alert']),
   }),
   financial_intelligence: z.object({
     insights: z
       .array(
         z.object({
-          title: z.string().min(3).max(70),
-          detail: z.string().min(8).max(180),
+          title: z.string().min(3).max(50),
+          detail: z.string().min(8).max(230),
           emoji: z.string().min(1).max(8),
         }),
       )
@@ -81,61 +81,66 @@ const slotSchemas: Record<AmbientSlot, z.ZodTypeAny> = {
     patterns: z
       .array(
         z.object({
-          label: z.string().min(3).max(60),
-          detail: z.string().min(8).max(160),
+          label: z.string().min(3).max(50),
+          detail: z.string().min(8).max(210),
         }),
       )
       .min(1)
       .max(3),
   }),
   chat_welcome: z.object({
-    welcomeMessage: z.string().min(10).max(320),
-    suggestedPrompts: z.array(z.string().min(4).max(90)).min(3).max(5),
+    welcomeMessage: z.string().min(10).max(210),
+    suggestedPrompts: z.array(z.string().min(4).max(72)).min(3).max(5),
   }),
   goal_coach: z.object({
-    headline: z.string().min(4).max(90),
-    tip: z.string().min(8).max(220),
-    nextStep: z.string().min(6).max(140),
+    headline: z.string().min(4).max(70),
+    tip: z.string().min(8).max(170),
+    nextStep: z.string().min(6).max(110),
   }),
 };
 
-const SLOT_TTL_MS: Record<AmbientSlot, number> = {
-  daily_brief: 18 * 60 * 60 * 1000,
-  daily_motivation: 12 * 60 * 60 * 1000,
-  dashboard_greeting: 4 * 60 * 60 * 1000,
-  companion_insight: 60 * 60 * 1000,
-  money_story: 60 * 60 * 1000,
-  financial_health_tip: 60 * 60 * 1000,
-  safe_spend_nudge: 60 * 60 * 1000,
-  budget_status: 45 * 60 * 1000,
-  financial_intelligence: 60 * 60 * 1000,
-  chat_welcome: 2 * 60 * 60 * 1000,
-  goal_coach: 60 * 60 * 1000,
+// SQLite keeps a single payload per user, tone and slot until its inputs change.
+const PERSISTED = '9999-12-31T00:00:00.000Z';
+const dependencies: Record<AmbientSlot, (keyof UserFinancialContext['domains'])[]> = {
+  dashboard_greeting: ['profile','budget'],
+  daily_motivation: ['goals','profile'],
+  companion_insight: ['ledger','budget','bills'],
+  money_story: ['ledger','budget'],
+  financial_health_tip: ['budget','ledger'],
+  safe_spend_nudge: ['budget','bills'],
+  budget_status: ['budget'],
+  financial_intelligence: ['budget','ledger','bills','goals'],
+  chat_welcome: ['profile','budget','goals'],
+  daily_brief: ['budget','ledger','bills','goals'],
+  goal_coach: ['goals','budget'],
 };
+function revision(ctx:UserFinancialContext,slot:AmbientSlot) {
+  return hashDedup((slot === 'chat_welcome' ? 'v5:' : 'v4:') + slot, dependencies[slot].map(k=>ctx.domains[k]).join('|'));
+}
 
 const SLOT_INSTRUCTIONS: Record<AmbientSlot, string> = {
   companion_insight:
-    'companion_insight: { text, emoji, tone } — 1-2 punchy sentences reacting to their live spend pace, top category, or remaining balance.',
+    'companion_insight: { text, emoji, tone } — 1-2 natural complete sentences (70-160 chars) surfacing a forward-looking opportunity, renewal watch, or distinct habit not covered by Health, Safe Spend, or Motivation. Never use ellipses.',
   daily_motivation:
-    'daily_motivation: { quote, tag, emoji } — A fresh, non-cliche daily money motivation tailored to their current streak/goals/budget.',
+    'daily_motivation: { quote, tag, emoji } — quote: 1 fresh, motivating complete sentence (45-110 chars) tied specifically to their saving goals and future payoff (not spending pace); tag: 2-3 words. Never use ellipses.',
   dashboard_greeting:
-    'dashboard_greeting: { greeting, subline } — Personalized short greeting using first name + crisp subline about today\'s budget vibe.',
+    'dashboard_greeting: { greeting, subline } — greeting: 2-4 words; subline: 1 punchy mood check on overall budget vibe (35-75 chars, 1 fitting emoji, no greeting word, complete thought, no ellipsis).',
   money_story:
-    'money_story: { points: [{ emoji, text }, ...] } — Exactly 3 bite-sized bullet points narrating their real spending story this cycle.',
+    'money_story: { points: [{ emoji, text }, ...] } — Exactly 3 distinct, natural single-sentence chapters (55-130 chars each): 1) main spending category, 2) secondary habit or recurring bill pattern, 3) current cycle momentum. Complete sentences, no ellipses.',
   financial_health_tip:
-    'financial_health_tip: { description, focusAction } — Explain what is driving their current financial health score and give 1 specific next action.',
+    'financial_health_tip: { description, focusAction } — description: 1 crisp complete sentence (55-125 chars) explaining the main risk or strength behind their current financial health without repeating numeric scores; focusAction: 1 short distinct habit (35-85 chars). No ellipses.',
   safe_spend_nudge:
-    'safe_spend_nudge: { nudge, emoji } — Short smart tip referencing their exact daily safe spend and remaining days.',
+    'safe_spend_nudge: { nudge, emoji } — nudge: 1 practical, everyday discretionary spending tip for today (45-95 chars, complete sentence, no calculated daily amounts, no ellipses).',
   daily_brief:
-    'daily_brief: { tagline, forecastDesc, reflection, signOff } — Morning/daily check-in brief reflecting real balance, pace, and streak.',
+    'daily_brief: { tagline, forecastDesc, reflection, signOff } — tagline: crisp 4-8 word sub-label (25-58 chars); forecastDesc: 1 weather-matched pace sentence (35-95 chars); reflection: 1-2 personal complete sentences looking ahead to the nearest goal or renewal (60-155 chars); signOff: short persona sign-off (12-42 chars). Complete thoughts, no ellipses.',
   budget_status:
-    'budget_status: { headline, detail, status } — Ultra-short one-liner for a compact budget banner (headline: 4-8 words, max 60 chars; detail: 1 crisp short sentence, max 72 chars — never multi-sentence).',
+    'budget_status: { headline, detail, status } — Compact one-liner banner: headline 3-6 words (18-48 chars, complete thought, zero ellipsis); detail 1 crisp sentence (30-78 chars). Never use ellipses.',
   financial_intelligence:
-    'financial_intelligence: { insights: [{ title, detail, emoji }], patterns: [{ label, detail }] } — 2-3 sharp insights + 2 behavioral spending patterns (weekend spike, 7d trend, category share, renewals).',
+    'financial_intelligence: { insights: [{ title, detail, emoji }], patterns: [{ label, detail }] } — Top 3 distinct, ranked, actionable insights covering different angles (biggest spending lever, recurring bill or goal opportunity, behavioral trend): title 2-4 words (max 40 chars); detail 1-2 complete, natural, actionable sentences (85-185 chars) explaining what stands out and the best concrete move. Include 1 distinct behavioral pattern (detail: 75-165 chars). No ellipses.',
   chat_welcome:
-    'chat_welcome: { welcomeMessage, suggestedPrompts } — Personalized AI Bro chat opener + 4 specific, high-utility suggested prompts grounded in their actual categories/goals/subs.',
+    'chat_welcome: { welcomeMessage, suggestedPrompts } — welcomeMessage is displayed directly below "Hey [First Name]" as a concise supporting line (55-140 chars, 1-2 natural complete sentences) unique to the active personality. NEVER start with a greeting, NEVER repeat the user\'s name, and NEVER mention BreadBuddy\'s creator or founder. suggestedPrompts: 4 short prompts (20-56 chars each) grounded in their categories, goals, or bills. No ellipses.',
   goal_coach:
-    'goal_coach: { headline, tip, nextStep } — Actionable savings goal encouragement referencing their actual active goals (or inviting them to create one if none exist).',
+    'goal_coach: { headline, tip, nextStep } — headline max 55 chars; tip: 1 actionable complete sentence (60-135 chars); nextStep: 1 crisp next move (35-85 chars). No ellipses.',
 };
 
 // ---------------------------------------------------------------------------
@@ -162,7 +167,7 @@ export function computeAnalyticalHighlights(ctx: UserFinancialContext): Analytic
       key: `budget_crunch_${b.month}_${Math.floor(b.budgetPctUsed / 5) * 5}`,
       severity: 'warning',
       title: b.remaining <= 0 ? 'Budget Limit Reached' : 'Budget Pace Running Hot',
-      factualSummary: `Spent ${cur}${b.spent.toFixed(0)} of ${cur}${(b.allowance + b.income).toFixed(0)} (${b.budgetPctUsed}%) with ${b.remainingDays} days left (safe daily spend ${cur}${b.safeSpendDaily.toFixed(0)}).`,
+      factualSummary: `Spent ${cur}${b.spent.toFixed(0)} of ${cur}${(b.allowance + b.income).toFixed(0)} (${b.budgetPctUsed}%).`,
       emoji: b.remaining <= 0 ? '🚨' : '🔥',
       actionHint: 'Ask AI Bro to review top categories or tighten daily spend.',
     });
@@ -265,31 +270,157 @@ function hashDedup(slot: string, key: string): string {
   return createHash('sha256').update(`${slot}:${key}`).digest('hex').slice(0, 16);
 }
 
-function sanitizeJsonStrings<T>(val: T): T {
+// Slot-aware copy budgets preserving complete sentences without ellipses.
+const SLOT_COPY_LIMITS: Partial<Record<AmbientSlot, Record<string, number>>> = {
+  dashboard_greeting: { greeting: 48, subline: 84 },
+  financial_health_tip: { description: 145, focusAction: 100 },
+  safe_spend_nudge: { nudge: 110 },
+  daily_motivation: { quote: 125, tag: 32 },
+  money_story: { text: 150 },
+  companion_insight: { text: 180 },
+  daily_brief: { tagline: 68, forecastDesc: 115, reflection: 175, signOff: 52 },
+  budget_status: { headline: 54, detail: 90 },
+  financial_intelligence: { title: 44, detail: 210, label: 44 },
+  chat_welcome: { welcomeMessage: 185 },
+  goal_coach: { headline: 60, tip: 150, nextStep: 95 },
+};
+
+const copyLimits: Record<string, number> = {
+  greeting: 48, subline: 88, quote: 90, text: 120, description: 140,
+  focusAction: 84, nudge: 86, tagline: 70, forecastDesc: 156, reflection: 160,
+  signOff: 56, headline: 40, detail: 96, title: 48, label: 42,
+  welcomeMessage: 130, tip: 130, nextStep: 80,
+};
+
+const NON_PROSE_FIELDS = new Set(['greeting', 'tag', 'tagline', 'headline', 'title', 'label', 'signOff']);
+const DANGLING_CONNECTORS = /\s+(?:and|or|but|the|a|an|to|for|of|with|in|on|at)$/i;
+
+function trimCleanNoEllipsis(text: string, limit: number, addPeriod: boolean): string {
+  const prefix = text.slice(0, Math.max(1, limit - (addPeriod ? 1 : 0)));
+  const wordEnd = prefix.lastIndexOf(' ');
+  let trimmed = (wordEnd > 10 ? prefix.slice(0, wordEnd) : prefix.replace(/[\uD800-\uDBFF]$/, ''))
+    .replace(/[,;:\-—–]+$/u, '')
+    .trim();
+  while (DANGLING_CONNECTORS.test(trimmed)) {
+    trimmed = trimmed.replace(DANGLING_CONNECTORS, '').replace(/[,;:\-—–]+$/u, '').trim();
+  }
+  if (!trimmed) return text.slice(0, limit).trim();
+  if (addPeriod && !/[.!?]$/u.test(trimmed)) {
+    return `${trimmed}.`;
+  }
+  return trimmed;
+}
+
+export function compactCopy(value: string, field: string, slot?: AmbientSlot): string {
+  const limit = (slot ? SLOT_COPY_LIMITS[slot]?.[field] : undefined) ?? copyLimits[field];
+  if (typeof limit !== 'number') return value;
+  const line = value
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/(?:\.{2,}|…)+$/gu, '')
+    .trim();
+  if (line.length <= limit) return line;
+
+  // Prefer the last complete sentence boundary within limit (decimals like 42.50 are never split).
+  let bestEnd = -1;
+  const boundaryRe = /[.!?](?=\s|$)/gu;
+  let match: RegExpExecArray | null;
+  while ((match = boundaryRe.exec(line)) !== null) {
+    const endIdx = match.index + 1;
+    if (endIdx <= limit) {
+      bestEnd = endIdx;
+    } else {
+      break;
+    }
+  }
+  if (bestEnd >= 12) {
+    return line.slice(0, bestEnd).trim();
+  }
+
+  // Soft grace cap: keep the first complete sentence intact rather than clipping mid-thought.
+  const softLimit = Math.round(limit * 1.25);
+  boundaryRe.lastIndex = 0;
+  const firstSentence = boundaryRe.exec(line);
+  if (firstSentence) {
+    const firstEnd = firstSentence.index + 1;
+    if (firstEnd >= 12 && firstEnd <= softLimit) {
+      return line.slice(0, firstEnd).trim();
+    }
+  }
+
+  // Last resort for runaway text: trim cleanly at a word boundary without ellipses.
+  return trimCleanNoEllipsis(line, limit, !NON_PROSE_FIELDS.has(field));
+}
+
+export function cleanChatWelcomeMessage(value: string, firstName?: string): string {
+  const withoutCreator = value
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .split(/(?<=[.!?])\s+/u)
+    .filter((s) => !/\b(?:aryan\s+pankaj\s+kumar|founded\s+by|created\s+by|creator|founder|\bapk\b)\b/i.test(s))
+    .join(' ')
+    .trim();
+
+  const escapedName = firstName
+    ? firstName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    : '';
+  const nameAlt = escapedName ? `(?:${escapedName}|bestie|there|friend|champ)` : `(?:bestie|there|friend|champ)`;
+  const greetingPrefix = new RegExp(
+    `^(?:hey+|hi+|hello+|yo+|sup|welcome(?:\\s+back)?|good\\s+(?:morning|afternoon|evening|night))(?:\\s+${nameAlt})?(?:[,!.:—–-]+\\s*|\\s+)`,
+    'i',
+  );
+
+  let cleaned = withoutCreator;
+  for (let i = 0; i < 2; i++) {
+    const next = cleaned.replace(greetingPrefix, '').trim();
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+
+  if (escapedName) {
+    cleaned = cleaned
+      .replace(new RegExp(`^${escapedName}[,!.:—–-]*\\s+`, 'i'), '')
+      .replace(new RegExp(`,\\s*${escapedName}(?=[.!?]|$)`, 'gi'), '')
+      .trim();
+  }
+
+  cleaned = cleaned.replace(/^[,;:—–-]+\s*/, '').trim();
+  if (!cleaned) {
+    return withoutCreator || 'Ready to check your spending, goals, or upcoming bills whenever you are.';
+  }
+  return cleaned.replace(/^([a-z])/, (_, ch: string) => ch.toUpperCase());
+}
+
+function cleanPromptText(raw: string): string {
+  const cleaned = redactOutputSecrets(raw)
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/(?:\.{2,}|…)+$/gu, '')
+    .trim();
+  return cleaned.length <= 64 ? cleaned : trimCleanNoEllipsis(cleaned, 64, false);
+}
+
+function sanitizeJsonStrings<T>(val: T, slot?: AmbientSlot): T {
   if (typeof val === 'string') {
     return redactOutputSecrets(val) as unknown as T;
   }
   if (Array.isArray(val)) {
-    return val.map((item) => sanitizeJsonStrings(item)) as unknown as T;
+    return val.map((item) => sanitizeJsonStrings(item, slot)) as unknown as T;
   }
   if (val && typeof val === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      out[k] = sanitizeJsonStrings(v);
+      if (typeof v === 'string') {
+        out[k] = compactCopy(redactOutputSecrets(v), k, slot);
+      } else if (k === 'suggestedPrompts' && Array.isArray(v)) {
+        out[k] = v.map((item) => (typeof item === 'string' ? cleanPromptText(item) : item));
+      } else {
+        out[k] = sanitizeJsonStrings(v, slot);
+      }
     }
     return out as T;
   }
   return val;
-}
-
-export function invalidateUserAmbient(userId: number): void {
-  // Expire cached UI slots immediately so next request reflects fresh ledger data,
-  // while preserving dismissed proactive alert rows (`slot LIKE 'alert:%'`)
-  db.prepare(
-    `UPDATE ai_ambient_insights
-     SET expires_at = datetime('now', '-1 second'), updated_at = datetime('now')
-     WHERE user_id = ? AND slot NOT LIKE 'alert:%'`,
-  ).run(userId);
 }
 
 export function dismissProactiveAlert(userId: number, alertId: string): boolean {
@@ -329,14 +460,16 @@ export async function getAmbientInsights(
   userId: number,
   requestedSlots: AmbientSlot[],
   requestedPersonality?: Personality | string,
-  force = false,
+  _force = false,
   signal?: AbortSignal,
+  readOnly = false,
+  snapshot?: UserFinancialContext,
 ): Promise<AmbientResponse> {
   const settings = getAiUserSettings(userId);
-  const ctx = buildUserFinancialContext(
+  const ctx = snapshot ?? buildUserFinancialContext(
     userId,
     requestedPersonality ? normalizePersonality(requestedPersonality) : undefined,
-    true,
+    false,
   );
   const personality = ctx.personality;
   const nowIso = new Date().toISOString();
@@ -360,7 +493,7 @@ export async function getAmbientInsights(
   }
 
   const dedupBatchKey = `${userId}:${personality}:${ctx.dataFingerprint}`;
-  if (!force) {
+  if (!readOnly) {
     const inflight = inFlightAmbientBatches.get(dedupBatchKey);
     if (inflight) {
       try {
@@ -378,7 +511,7 @@ export async function getAmbientInsights(
     personality,
     nowIso,
     dedupBatchKey,
-    force,
+    readOnly,
     signal,
   );
 }
@@ -390,7 +523,7 @@ async function getAmbientInsightsInternal(
   personality: Personality,
   nowIso: string,
   dedupBatchKey: string,
-  force: boolean,
+  readOnly: boolean,
   signal?: AbortSignal,
 ): Promise<AmbientResponse> {
   const slotsOut: Partial<Record<AmbientSlot, AmbientSlotResult>> = {};
@@ -404,15 +537,16 @@ async function getAmbientInsightsInternal(
   for (const slot of requestedSlots) {
     const row = selectStmt.get(userId, slot, personality) as AmbientRow | undefined;
     const isFresh =
-      !force &&
-      row &&
-      row.data_fingerprint === ctx.dataFingerprint &&
-      Date.parse(row.expires_at) > Date.now();
+      row && row.data_fingerprint === revision(ctx,slot);
 
     if (isFresh && row) {
       try {
+        const cachedPayload = sanitizeJsonStrings(JSON.parse(row.payload_json), slot) as Record<string, unknown>;
+        if (slot === 'chat_welcome' && typeof cachedPayload?.welcomeMessage === 'string') {
+          cachedPayload.welcomeMessage = cleanChatWelcomeMessage(cachedPayload.welcomeMessage, ctx.firstName);
+        }
         slotsOut[slot] = {
-          payload: JSON.parse(row.payload_json),
+          payload: cachedPayload,
           cached: true,
           generatedAt: row.updated_at,
           expiresAt: row.expires_at,
@@ -442,7 +576,7 @@ async function getAmbientInsightsInternal(
 
     if (existing?.dismissed === 1) continue;
 
-    if (existing && !force && Date.parse(existing.expires_at) > Date.now()) {
+    if (existing && existing.data_fingerprint === hashDedup(alertSlot,h.factualSummary)) {
       try {
         const parsed = JSON.parse(existing.payload_json) as Omit<ProactiveAlert, 'id'>;
         cachedAlerts.push({ id: existing.id, ...parsed });
@@ -463,7 +597,7 @@ async function getAmbientInsightsInternal(
   }
 
   // 3. Batch-generate all missing UI slots + any new proactive alert copy in ONE Gemini JSON call
-  if (missingSlots.length > 0 || alertsToGenerate.length > 0) {
+  if (!readOnly && missingSlots.length > 0) {
     const shape: Record<string, z.ZodTypeAny> = {};
     for (const slot of missingSlots) {
       shape[slot] = slotSchemas[slot];
@@ -489,7 +623,7 @@ async function getAmbientInsightsInternal(
             .join('\n')}`
         : '';
 
-    const systemInstruction = buildAmbientSystemPrompt(ctx, ctx.behavior.hardshipSignals);
+    const systemInstruction = buildAmbientSystemPrompt(ctx, ctx.behavior.hardshipSignals, missingSlots);
     const prompt = `Generate ONLY the requested JSON fields grounded in the user's real snapshot:\n${slotGuide}${alertGuide}`;
 
     const runBatch = async (): Promise<AmbientResponse> => {
@@ -519,15 +653,47 @@ async function getAmbientInsightsInternal(
           updated_at = datetime('now')`,
       );
 
+      // Never publish a generation that raced a write or consent withdrawal.
+      const latest = getAiUserSettings(userId);
+      if (!latest.consentAccepted || !latest.ambientEnabled ||
+          buildUserFinancialContext(userId,personality,false).dataFingerprint !== ctx.dataFingerprint) {
+        return { slots: {}, alerts: [] };
+      }
       if (gen.ok) {
-        const data = sanitizeJsonStrings(gen.data) as Record<string, unknown>;
+        const rawData = gen.data as Record<string, unknown>;
+        const data: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(rawData)) {
+          data[k] = k === 'alerts'
+            ? sanitizeJsonStrings(v)
+            : sanitizeJsonStrings(v, k as AmbientSlot);
+        }
         const now = Date.now();
 
         for (const slot of missingSlots) {
           const payload = data[slot];
-          const ttl = SLOT_TTL_MS[slot] ?? 60 * 60 * 1000;
-          const expiresAt = new Date(now + ttl).toISOString();
-          const cooldownUntil = new Date(now + Math.min(ttl, 15 * 60 * 1000)).toISOString();
+          if (
+            slot === 'chat_welcome' &&
+            payload &&
+            typeof payload === 'object' &&
+            typeof (payload as { welcomeMessage?: unknown }).welcomeMessage === 'string'
+          ) {
+            const cw = payload as { welcomeMessage: string };
+            cw.welcomeMessage = cleanChatWelcomeMessage(cw.welcomeMessage, ctx.firstName);
+          }
+          // Dynamic amounts, scores and dates belong in deterministic UI fields.
+          if (slot === 'financial_health_tip' && /\d|\b(?:perfect|hundred)\b/i.test(JSON.stringify(payload))) {
+            const tip = payload as {description:string;focusAction:string};
+            if (/\d|\b(?:perfect|hundred)\b/i.test(tip.description)) {
+              if (/\d|\b(?:perfect|hundred)\b/i.test(tip.focusAction)) {
+                slotsOut[slot] = {payload:null,cached:false,generatedAt:nowIso,expiresAt:nowIso,fallbackUsed:true,unavailableCode:'MODEL_ERROR'};
+                continue;
+              }
+              tip.description = tip.focusAction;
+            }
+            tip.focusAction = tip.description;
+          }
+          const expiresAt = PERSISTED;
+          const cooldownUntil = nowIso;
           const dedupHash = hashDedup(slot, ctx.dataFingerprint);
 
           upsertStmt.run(
@@ -536,7 +702,7 @@ async function getAmbientInsightsInternal(
             slot,
             personality,
             JSON.stringify(payload),
-            ctx.dataFingerprint,
+            revision(ctx,slot),
             dedupHash,
             cooldownUntil,
             expiresAt,
@@ -587,7 +753,7 @@ async function getAmbientInsightsInternal(
             alertSlot,
             personality,
             JSON.stringify(alertPayload),
-            ctx.dataFingerprint,
+            hashDedup(alertSlot,h.factualSummary),
             dedupHash,
             cooldownUntil,
             expiresAt,

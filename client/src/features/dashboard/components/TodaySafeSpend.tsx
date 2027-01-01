@@ -3,7 +3,7 @@ import { ShieldCheck, HelpCircle } from 'lucide-react';
 import { Card } from '../../../components/ui/Card';
 import { Badge } from '../../../components/ui/Badge';
 import { StatBlock } from '../../../components/ui/StatBlock';
-import { AiPulseIndicator } from '../../../components/ui/AiPulseIndicator';
+import { AiPulseIndicator, InsightState } from '../../../components/ui/AiPulseIndicator';
 import { extractTextSlot, useAmbientInsights } from '../../../hooks/useAmbientInsights';
 
 interface TodaySafeSpendProps {
@@ -41,7 +41,10 @@ export function TodaySafeSpend({ userId, allowance, remainingCash, currency }: T
     );
   }
 
-  const { remainingDays, safeSpendAmount } = dailyBudget(userId, remainingCash);
+  const metrics = ambient?.status?.metrics;
+  const { remainingDays, safeSpendAmount } = metrics
+    ? {remainingDays:metrics.days, safeSpendAmount:metrics.safeSpend}
+    : dailyBudget(userId, remainingCash);
 
   return (
     <Card accent="lime" glassy className="p-5 flex flex-col justify-between">
@@ -63,12 +66,12 @@ export function TodaySafeSpend({ userId, allowance, remainingCash, currency }: T
           size="md"
         />
 
-        {liveNudge && (
+        {liveNudge ? (
           <p className="text-[11px] text-bb-text-secondary leading-relaxed font-sans flex items-start gap-2 pt-1 border-t border-white/5">
             <AiPulseIndicator isUpdating={isUpdating} className="mt-[4px]" />
-            <span>{liveNudge}</span>
+            <span className="min-w-0 break-words">{liveNudge}</span>
           </p>
-        )}
+        ) : <InsightState slot="safe_spend_nudge" />}
       </div>
     </Card>
   );

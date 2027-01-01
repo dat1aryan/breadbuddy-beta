@@ -44,6 +44,8 @@ app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
+        // WebKit otherwise upgrades loopback HTTP assets to HTTPS during local previews.
+        upgradeInsecureRequests: process.env.HOST === '127.0.0.1' ? null : [],
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],

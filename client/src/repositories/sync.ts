@@ -92,6 +92,7 @@ export function startSync(id: number, report: (status: SyncStatus) => void, refr
       );
     });
     let changed = false;
+    const touched = new Set<string>();
     for (const key of keys) {
       const meta = metadata(key);
       const local = localStorage.getItem(key);
@@ -111,6 +112,7 @@ export function startSync(id: number, report: (status: SyncStatus) => void, refr
       } else {
         write(key, server);
         saveMeta(key, { revision });
+        touched.add(key);
         changed = true;
       }
     }
@@ -130,7 +132,11 @@ export function startSync(id: number, report: (status: SyncStatus) => void, refr
         const dirty = localStorage.getItem(key) !== value;
         saveMeta(key, { revision: result.revisions[key], pending: dirty });
         if (dirty) again = true;
+        else touched.add(key);
       }
+    }
+    if ([...touched].some(key => /breadbuddy_(transactions|subscriptions|goals|cycle_start)_/.test(key))) {
+      window.dispatchEvent(new Event('budget-committed'));
     }
     attempt = 0;
     report({ message: again ? 'Sync pending' : '' });

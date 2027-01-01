@@ -55,81 +55,7 @@ async function api(account, route, body, expectedStatus = 200, method = body !==
   return data;
 }
 
-function buildAll11AmbientPayload(alertKeys = []) {
-  const out = {
-    companion_insight: {
-      text: 'You used 90% of your budget — tighten up discretionary snacks for the next few days.',
-      emoji: '🔥',
-      tone: 'caution',
-    },
-    daily_motivation: {
-      quote: 'Every skipped impulse order brings your laptop goal closer.',
-      tag: 'Stay Locked In',
-      emoji: '⚡',
-    },
-    dashboard_greeting: {
-      greeting: 'Hey Voice, budget check time!',
-      subline: 'Watch your daily safe spend to finish strong this cycle.',
-    },
-    money_story: {
-      points: [
-        { emoji: '🍕', text: 'Food leads your cycle spending so far.' },
-        { emoji: '🎯', text: 'Your Laptop goal is already 80% funded.' },
-        { emoji: '🔔', text: 'Keep an eye on your remaining budget runway.' },
-      ],
-    },
-    financial_health_tip: {
-      description: 'High spend velocity is pulling down your score slightly.',
-      focusAction: 'Hold discretionary spending below your daily safe cap.',
-    },
-    safe_spend_nudge: {
-      nudge: 'Stick to your daily safe spend so you coast cleanly to cycle end.',
-      emoji: '🧭',
-    },
-    daily_brief: {
-      tagline: 'Watchful pace today',
-      forecastDesc: 'Current burn rate is running warm against your monthly allowance.',
-      reflection: 'Pause before late-night delivery orders to protect your runway.',
-      signOff: 'You got this!',
-    },
-    budget_status: {
-      headline: 'Running Warm',
-      detail: 'Most of your monthly allowance is already spoken for — stay sharp.',
-      status: 'alert',
-    },
-    financial_intelligence: {
-      insights: [
-        { title: 'Burn Pace', detail: 'High share of allowance already spent.', emoji: '🔥' },
-        { title: 'Goal Momentum', detail: 'Laptop goal is almost crossed.', emoji: '🎯' },
-      ],
-      patterns: [
-        { label: 'Top Category', detail: 'Food dominates current spending.' },
-        { label: 'Runway', detail: 'Protect remaining daily safe spend.' },
-      ],
-    },
-    chat_welcome: {
-      welcomeMessage: 'Hey! Ask me about your budget, food spend, or your Laptop goal.',
-      suggestedPrompts: [
-        'Where did most of my money go?',
-        'Can I afford a 200 coffee?',
-        'How close am I to my Laptop goal?',
-      ],
-    },
-    goal_coach: {
-      headline: 'Almost There!',
-      tip: 'Your Laptop goal is at 80% — one small push finishes it.',
-      nextStep: 'Fund the final 20% once your next inflow hits.',
-    },
-  };
-  if (alertKeys.length > 0) {
-    out.alerts = alertKeys.map((key) => ({
-      key,
-      title: 'Heads Up',
-      message: 'Your budget pace is running hot — review your recent spend.',
-    }));
-  }
-  return out;
-}
+const buildAll11AmbientPayload = require('./ambient-fixture.cjs');
 
 function parseSseStream(rawText) {
   const events = [];
@@ -349,6 +275,10 @@ test('SSE /api/ai/chat/stream emits meta, tool_start, tool_result, action_propos
   const hist = await api(userA, `ai/conversations/${doneEv.data.conversationId}/messages`);
   assert.equal(hist.messages.length, 2);
   assert.equal(hist.pendingActions.length, 1);
+  const action = hist.pendingActions[0];
+  assert.ok(hist.messages[1].toolCalls.some(tool => tool.pendingActionId === action.id));
+  db.prepare('DELETE FROM ai_conversations WHERE id = ?').run(doneEv.data.conversationId);
+  assert.equal(db.prepare('SELECT status FROM ai_pending_actions WHERE id = ?').get(action.id).status, 'cancelled');
 });
 
 // ---------------------------------------------------------------------------
@@ -395,19 +325,19 @@ test('ambient insights batch all 11 slots, cache by fingerprint, persist alert d
   await api(userA, `ai/ambient/alerts/${alertId}/dismiss`, {}, 200, 'POST');
   const afterDismiss = await api(userA, 'ai/ambient?slots=dashboard_greeting&personality=bestie&force=true');
   assert.equal(afterDismiss.alerts.some((a) => a.id === alertId), false);
-  assert.equal(batchCalls, 2);
+  assert.equal(batchCalls, 1);
 
   // Real event invalidation #1: POST /api/expenses invalidates cache
   await api(userA, 'expenses', { amount: 25, category: 'food', description: 'Snack' }, 200, 'POST');
   const afterExpense = await api(userA, 'ai/ambient?slots=dashboard_greeting&personality=bestie');
   assert.equal(afterExpense.slots.dashboard_greeting.cached, false);
-  assert.equal(batchCalls, 3);
+  assert.equal(batchCalls, 2);
 
   // Real event invalidation #2: POST /api/goals invalidates cache
   await api(userA, 'goals', { title: 'Books', target_amount: 300 }, 200, 'POST');
   const afterGoal = await api(userA, 'ai/ambient?slots=dashboard_greeting&personality=bestie');
-  assert.equal(afterGoal.slots.dashboard_greeting.cached, false);
-  assert.equal(batchCalls, 4);
+  assert.equal(afterGoal.slots.dashboard_greeting.cached, true);
+  assert.equal(batchCalls, 2);
 
   // Real event invalidation #3: POST /api/kv/sync invalidates cache
   const kvCurrent = await api(userA, 'kv');
@@ -424,8 +354,14 @@ test('ambient insights batch all 11 slots, cache by fingerprint, persist alert d
     'POST',
   );
   const afterKv = await api(userA, 'ai/ambient?slots=dashboard_greeting&personality=bestie');
-  assert.equal(afterKv.slots.dashboard_greeting.cached, false);
-  assert.equal(batchCalls, 5);
+  assert.equal(afterKv.slots.dashboard_greeting.cached, true);
+  assert.equal(batchCalls, 2, 'six-request workload previously issued five provider calls');
+  const status = await api(userA, 'ai/status?personality=bestie');
+  assert.equal(status.cached.slots.dashboard_greeting.cached,true);
+  assert.equal(status.cached.slots.goal_coach,undefined);
+  assert.equal(batchCalls,2,'status hydration never invokes Gemini');
+  await api(userA,'ai/ambient?slots=goal_coach&personality=bestie');
+  assert.equal(batchCalls,3);
 });
 
 test('concurrent ambient requests for same user/personality/fingerprint deduplicate to a single Gemini call', async () => {
@@ -638,12 +574,30 @@ test('Live Voice WS full lifecycle: auth ready, audio streaming, barge-in, mic-g
     capturedConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
     'Fenrir',
   );
+  assert.equal(
+    capturedConfig.realtimeInputConfig.activityHandling,
+    'START_OF_ACTIVITY_INTERRUPTS',
+  );
 
   // 1. Client streams 16kHz PCM audio -> forwarded to Gemini Live sendRealtimeInput
   client.send({ type: 'audio_chunk', pcm16Base64: 'AQIDBA==', sampleRate: 16000 });
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(sentRealtimeAudio.length, 1);
   assert.equal(sentRealtimeAudio[0].audio.mimeType, 'audio/pcm;rate=16000');
+
+  // 1b. Rapid mute/unmute hard gate: audio spoken during mute is dropped and audioStreamEnd is sent
+  client.send({ type: 'mute_state', muted: true });
+  client.send({ type: 'audio_chunk', pcm16Base64: 'MUTED1==', sampleRate: 16000 });
+  client.send({ type: 'audio_chunk', pcm16Base64: 'MUTED2==', sampleRate: 16000 });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(sentRealtimeAudio.length, 2, 'Expected only audioStreamEnd frame while muted');
+  assert.equal(sentRealtimeAudio[1].audioStreamEnd, true);
+
+  client.send({ type: 'mute_state', muted: false });
+  client.send({ type: 'audio_chunk', pcm16Base64: 'FRESH1==', sampleRate: 16000 });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(sentRealtimeAudio.length, 3, 'Expected only fresh post-unmute chunk forwarded');
+  assert.equal(sentRealtimeAudio[2].audio.data, 'FRESH1==');
 
   // 2. Upstream streams 24kHz audio + transcriptions + barge-in interrupted
   capturedCallbacks.onmessage({
@@ -750,6 +704,26 @@ test('Live Voice WS full lifecycle: auth ready, audio streaming, barge-in, mic-g
   assert.equal(sessionClosed, true);
 
   const savedHistory = await api(userA, `ai/conversations/${ready.conversationId}/messages`);
+  for (const [tone, expected] of Object.entries({
+    bestie: 'Puck', professional: 'Charon', calm: 'Vindemiatrix', coach: 'Fenrir',
+  })) {
+    const next = createWsClient();
+    await next.open();
+    next.send({ type: 'auth', token: userA.token, personality: tone,
+      conversationId: ready.conversationId, switching: true });
+    const session = await next.waitFor(m => m.type === 'ready' || m.type === 'error');
+    assert.equal(session.voice, expected, JSON.stringify(session));
+    assert.equal(session.conversationId, ready.conversationId);
+    assert.match(capturedConfig.systemInstruction.parts[0].text, /Check my budget/);
+    const target = tone === 'coach' ? 'calm' : 'coach';
+    await capturedCallbacks.onmessage({toolCall:{functionCalls:[{
+      id: 'voice-change', name: 'switch_call_voice', args: {tone:target},
+    }]}});
+    const change = await next.waitFor(m => m.type === 'switch_voice');
+    assert.equal(change.personality, target);
+    next.send({ type: 'end' });
+    await next.waitClose();
+  }
   const voiceMsgs = savedHistory.messages.filter((m) => m.inputMode === 'live_voice');
   assert.ok(voiceMsgs.some((m) => m.role === 'user' && m.content.includes('Check my budget')));
   assert.ok(voiceMsgs.some((m) => m.role === 'assistant' && m.content.includes('On it coach')));

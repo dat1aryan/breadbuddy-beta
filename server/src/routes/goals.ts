@@ -13,7 +13,6 @@ import {
 } from '../ledger';
 import { db } from '../db/database';
 import { authMiddleware, AuthedRequest } from '../middleware/auth';
-import { invalidateUserAmbient } from '../ai/agents/insightAgent';
 
 const router = Router();
 
@@ -44,11 +43,6 @@ router.post('/', (req: AuthedRequest, res) => {
     created_at: new Date().toISOString(),
   };
   db.transaction(() => put(id, goalKey(id), JSON.stringify([goal, ...goals(id)]))).immediate();
-  try {
-    invalidateUserAmbient(id);
-  } catch {
-    /* non-fatal ambient cache invalidation */
-  }
   res.json(goal);
 });
 
@@ -64,11 +58,6 @@ router.delete('/:id', (req: AuthedRequest, res) => {
     })
     .immediate();
   if (!removed) return res.status(404).json({ error: 'Goal not found.' });
-  try {
-    invalidateUserAmbient(id);
-  } catch {
-    /* non-fatal ambient cache invalidation */
-  }
   res.json({ ok: true });
 });
 
@@ -99,11 +88,6 @@ router.post('/:id/fund', (req: AuthedRequest, res) => {
     .immediate();
   if (updated === null) return res.status(409).json({ error: 'Insufficient budget balance.' });
   if (!updated) return res.status(404).json({ error: 'Goal not found.' });
-  try {
-    invalidateUserAmbient(id);
-  } catch {
-    /* non-fatal ambient cache invalidation */
-  }
   res.json(updated);
 });
 

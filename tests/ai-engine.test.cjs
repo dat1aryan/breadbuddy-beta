@@ -719,3 +719,104 @@ test('circuit breaker trips on repeated 5xx, per-user daily budget enforces cap,
   assert.doesNotMatch(honest.message.content, /gemini|api_key/i);
   assert.match(honest.message.content, /unavailable|offline|isn't available/i);
 });
+
+test('history returns the newest 100 turns in stable order, scoped to owner and thread', () => {
+  const { appendMessage, getConversationMessages, listConversations } =
+    require('../server/dist/ai/agents/orchestrator');
+  const owner = seedUser('Chat', 'history@example.org');
+  const thread = createConversation(owner);
+  for (let i = 0; i < 125; i++) {
+    appendMessage({ userId: owner, conversationId: thread.id, role: 'user', content: String(i) });
+  }
+  const second = createConversation(owner);
+  db.prepare("UPDATE ai_conversations SET updated_at = datetime('now') WHERE user_id = ?").run(owner);
+  assert.deepEqual(listConversations(owner).map(c => c.id), [second.id, thread.id]);
+  assert.equal(getConversationMessages(userB, thread.id), null);
+  assert.equal(getConversationMessages(owner, second.id).messages.length, 0);
+  assert.deepEqual(getConversationMessages(owner, thread.id).messages.map(m => m.content),
+    Array.from({ length: 100 }, (_, index) => String(index + 25)));
+});
+
+test('personalization respects stored XP, rank boundaries and progression across all tones', () => {
+  const id = seedUser('Progress', 'progress@example.org');
+  put(id, 'breadbuddy_level_' + id, '1');
+  put(id, 'breadbuddy_streak_' + id, JSON.stringify({currentStreak: 14, longestStreak: 18}));
+  for (const tone of ['professional', 'bestie', 'calm', 'coach']) {
+    for (const level of [2, 5, 10, 20, 35, 50]) {
+      put(id, 'breadbuddy_xp_' + id, JSON.stringify({level, currentLevelXp: level * 100 - 1}));
+      const ctx = buildUserFinancialContext(id, tone, false);
+      assert.equal(ctx.behavior.level, level);
+      const prompt = buildChatSystemPrompt({ctx, hardshipMode: false});
+      assert.match(prompt, /needs 1 more XP/);
+      assert.match(prompt, /14 Unstoppable/);
+      assert.match(prompt, /Aryan Pankaj Kumar/);
+    }
+  }
+});
+
+test('compact copy respects card budgets and preserves decimal currency values', () => {
+  const { compactCopy } = require('../server/dist/ai/agents/insightAgent');
+  for (const [field, limit] of Object.entries({greeting:48, detail:96, nudge:86, reflection:160})) {
+    const result = compactCopy('Spent 42.50 today.\n' + 'Another sentence '.repeat(24), field);
+    assert.ok(result.length <= limit);
+    assert.equal(result, 'Spent 42.50 today.');
+  }
+  assert.equal(compactCopy('watch', 'status'), 'watch');
+});
+
+test('slot-aware compactCopy enforces zero ellipses and preserves richer actionable copy', () => {
+  const { compactCopy } = require('../server/dist/ai/agents/insightAgent');
+  assert.equal(compactCopy('Still plenty of breathing room left…', 'headline', 'budget_status'), 'Still plenty of breathing room left');
+  assert.equal(compactCopy('Still plenty of breathing room left...', 'headline', 'budget_status'), 'Still plenty of breathing room left');
+  const runaway = compactCopy(
+    'Your discretionary spending keeps climbing steadily throughout the entire week whenever late night cravings hit after classes and',
+    'nudge',
+    'safe_spend_nudge',
+  );
+  assert.doesNotMatch(runaway, /\.\.\.|…/);
+  assert.ok(runaway.endsWith('.'));
+  assert.ok(runaway.length <= 110);
+  const richDetail =
+    'Your food and delivery orders are driving most of your weekly spend. Setting a quick weekday meal budget keeps your savings goal moving smoothly without stress.';
+  assert.equal(compactCopy(richDetail, 'detail', 'financial_intelligence'), richDetail);
+});
+
+test('ambient system prompt enforces complete natural sentences and distinct tone across all 4 personalities', () => {
+  const { buildAmbientSystemPrompt } = require('../server/dist/ai/agents/personalityAgent');
+  const seen = new Set();
+  for (const tone of ['bestie', 'professional', 'coach', 'calm']) {
+    const ctx = buildUserFinancialContext(userA, tone, false);
+    const prompt = buildAmbientSystemPrompt(ctx, false, ['dashboard_greeting', 'financial_intelligence', 'daily_motivation']);
+    assert.match(prompt, /NEVER use ellipses/i);
+    assert.match(prompt, /distinct angle/i);
+    assert.match(prompt, new RegExp('PERSONALITY: ' + tone.toUpperCase()));
+    seen.add(prompt);
+  }
+  assert.equal(seen.size, 4);
+});
+
+test('chat welcome prompt omits creator attribution and cleaner strips greetings, name repeats, and creator lines', () => {
+  const { buildAmbientSystemPrompt } = require('../server/dist/ai/agents/personalityAgent');
+  const { cleanChatWelcomeMessage } = require('../server/dist/ai/agents/insightAgent');
+  for (const tone of ['bestie', 'professional', 'coach', 'calm']) {
+    const ctx = buildUserFinancialContext(userA, tone, false);
+    const prompt = buildAmbientSystemPrompt(ctx, false, ['chat_welcome']);
+    assert.doesNotMatch(prompt, /Aryan Pankaj Kumar/i);
+    assert.match(prompt, /never repeat the user's name/i);
+    assert.match(prompt, /never add another greeting/i);
+  }
+  assert.equal(
+    cleanChatWelcomeMessage(
+      'Hey Aryan, ready to unpack your recent spends? BreadBuddy was founded by Aryan Pankaj Kumar (APK).',
+      'Aryan',
+    ),
+    'Ready to unpack your recent spends?',
+  );
+  assert.equal(
+    cleanChatWelcomeMessage(
+      'Welcome back! Ask about your goals or upcoming bills, Aryan.',
+      'Aryan',
+    ),
+    'Ask about your goals or upcoming bills.',
+  );
+});

@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { db } from '../db/database';
 import { get, put, validValue } from '../ledger';
 import { authMiddleware, AuthedRequest } from '../middleware/auth';
-import { invalidateUserAmbient } from '../ai/agents/insightAgent';
 
 const router = Router();
 router.use(authMiddleware);
@@ -110,22 +109,6 @@ function sync(req: AuthedRequest, res: import('express').Response) {
   }
   const revisions = commit.immediate(id, parsed.data);
   if (!revisions) return res.status(409).json({ error: 'Another device updated these records.' });
-  const touchesFinance = Object.keys(parsed.data.data).some((k) =>
-    [
-      `breadbuddy_transactions_${id}`,
-      `breadbuddy_goals_${id}`,
-      `breadbuddy_subscriptions_${id}`,
-      `breadbuddy_cycle_start_${id}`,
-      `breadbuddy_prefs_${id}`,
-    ].includes(k),
-  );
-  if (touchesFinance) {
-    try {
-      invalidateUserAmbient(id);
-    } catch {
-      /* non-fatal ambient cache invalidation */
-    }
-  }
   res.json({ ok: true, revisions });
 }
 

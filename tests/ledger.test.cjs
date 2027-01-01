@@ -219,7 +219,8 @@ test('invalid setup cannot mark a student onboarded and retries create just one 
   }
   assert.equal((await request(student, 'auth/me')).isOnboarded, false);
   assert.deepEqual(goals(id), []);
-  await Promise.all([1, 2].map(() => request(student, 'onboarding/complete', setup)));
+  await Promise.all([1, 2].map(() => request(student, 'onboarding/complete', {...setup, aiConsent:true})));
+  assert.equal((await request(student,'ai/settings')).settings.consentAccepted,true);
   const profile = await request(student, 'auth/me');
   assert.equal(profile.isOnboarded, true);
   assert.equal(profile.monthlyAllowance, 250);
@@ -296,4 +297,215 @@ test('international searches restrict ROR to the chosen country and fall back on
     'Fallback College',
   );
   assert.equal(lookups[2].hostname, 'universities.hipolabs.com');
+});
+
+for (const [choice, opening] of [['carry', 74975], ['credit', 174975], ['fresh', 100000]]) {
+  test('atomic rollover with prior and current spending: ' + choice, async () => {
+    const { put, cycleKey, summary } = require('../server/dist/ledger');
+    const account = await request(null,'auth/signup',{
+      email:choice+'@example.org', password:'Example1!', name:'Cycle', monthlyAllowance:1000, isOnboarded:true,
+    });
+    const id=account.user.id;
+    const anchor=new Date();
+    anchor.setDate(anchor.getDate()-31);
+    put(id,cycleKey(id),anchor.toISOString());
+    const rows=[anchor,new Date()].map((d,i)=>({
+      id:i+1, created_at:d.toISOString(), date:day(d), type:'expense', amount:i ? 25 : 250.25,
+      category:'food',title:'Meal',emoji:'🍱',currency:'₹',time:'12:00',
+    }));
+    put(id,ledgerKey(id),JSON.stringify(rows));
+    const preview=await request(account,'expenses/rollover');
+    assert.equal(preview.due,true);
+    assert.equal(preview.closing,74975);
+    await request(account,'expenses/rollover',{...preview,choice,closing:0},409);
+    const results=await Promise.all([1,2].map(()=>request(account,'expenses/rollover',{...preview,choice})));
+    for(const result of results){
+      assert.equal(result.due,false);
+      assert.equal(result.decision.opening,opening);
+      assert.equal(result.decision.adjustment,opening-74975);
+    }
+    await request(account,'expenses/rollover',{...preview,choice:choice==='fresh'?'credit':'fresh'},409);
+    assert.equal(summary(id).remaining,opening/100-25);
+    assert.equal(summary(id).spent,25);
+    const {executeReadTool}=require('../server/dist/ai/tools');
+    assert.equal(executeReadTool(id,'get_financial_summary',{}).remaining,opening/100-25);
+    assert.deepEqual(entries(id),rows);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM cycle_rollovers WHERE user_id=?').get(id).n,1);
+  });
+}
+
+for (const [choice, expectedRemaining] of [['carry', 750], ['credit', 2250], ['fresh', 1500]]) {
+  test('immediate allowance update uses rollover options idempotently: ' + choice, async () => {
+    const { summary } = require('../server/dist/ledger');
+    const account = await request(null, 'auth/signup', {
+      email: 'allow-' + choice + '@example.org',
+      password: 'Example1!',
+      name: 'Allowance',
+      monthlyAllowance: 1000,
+      currency: '₹',
+      isOnboarded: true,
+    });
+    const id = account.user.id;
+    const today = day(new Date());
+    const tx = [{
+      id: 101,
+      created_at: new Date().toISOString(),
+      date: today,
+      type: 'expense',
+      amount: 250,
+      category: 'food',
+      title: 'Groceries',
+      emoji: '🍱',
+      currency: '₹',
+      time: '12:00',
+    }];
+    const { put } = require('../server/dist/ledger');
+    put(id, ledgerKey(id), JSON.stringify(tx));
+
+    const preview = await request(account, 'expenses/rollover');
+    assert.equal(preview.due, false);
+    assert.equal(preview.currentBalance, 75000);
+
+    // Missing choice or stale expected amounts must fail
+    await request(account, 'expenses/allowance', {
+      monthlyAllowance: 1500,
+      currency: '₹',
+      effectiveDate: today,
+    }, 400);
+    await request(account, 'expenses/allowance', {
+      monthlyAllowance: 1500,
+      currency: '₹',
+      effectiveDate: today,
+      choice,
+      expectedClosing: 0,
+      expectedAllowance: 100000,
+    }, 409);
+
+    const requestId = 'req-allow-' + choice;
+    const payload = {
+      monthlyAllowance: 1500,
+      currency: '$',
+      effectiveDate: today,
+      choice,
+      expectedClosing: preview.currentBalance,
+      expectedAllowance: preview.allowance,
+      requestId,
+    };
+    const results = await Promise.all([1, 2].map(() => request(account, 'expenses/allowance', payload)));
+    for (const res of results) {
+      assert.equal(res.user.monthlyAllowance, 1500);
+      assert.equal(res.user.currency, '$');
+      assert.equal(res.cycle.due, false);
+      assert.equal(res.cycle.currentBalance, expectedRemaining * 100);
+    }
+
+    assert.equal(summary(id).remaining, expectedRemaining);
+    assert.equal(summary(id).spent, 250);
+    assert.deepEqual(entries(id), tx);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM cycle_rollovers WHERE user_id=?').get(id).n, 1);
+  });
+}
+
+test('currency-only update does not adjust balance or create rollover record', async () => {
+  const { put, summary } = require('../server/dist/ledger');
+  const account = await request(null, 'auth/signup', {
+    email: 'currency-only@example.org',
+    password: 'Example1!',
+    name: 'Currency',
+    monthlyAllowance: 1200,
+    currency: '₹',
+    isOnboarded: true,
+  });
+  const id = account.user.id;
+  const today = day(new Date());
+  const tx = [{
+    id: 201,
+    created_at: new Date().toISOString(),
+    date: today,
+    type: 'expense',
+    amount: 200,
+    category: 'food',
+    title: 'Lunch',
+    emoji: '🍕',
+    currency: '₹',
+    time: '13:00',
+  }];
+  put(id, ledgerKey(id), JSON.stringify(tx));
+
+  const res = await request(account, 'expenses/allowance', {
+    monthlyAllowance: 1200,
+    currency: '€',
+    effectiveDate: today,
+  });
+  assert.equal(res.user.currency, '€');
+  assert.equal(res.user.monthlyAllowance, 1200);
+  assert.equal(res.cycle.due, false);
+  assert.equal(res.cycle.offset, 0);
+  assert.equal(summary(id).remaining, 1000);
+  assert.equal(summary(id).spent, 200);
+  assert.deepEqual(entries(id), tx);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM cycle_rollovers WHERE user_id=?').get(id).n, 0);
+});
+
+test('future-dated allowance change schedules cleanly and resolves once due', async () => {
+  const { put, rolloverState, summary } = require('../server/dist/ledger');
+  const account = await request(null, 'auth/signup', {
+    email: 'scheduled-allow@example.org',
+    password: 'Example1!',
+    name: 'Scheduled',
+    monthlyAllowance: 1000,
+    currency: '₹',
+    isOnboarded: true,
+  });
+  const id = account.user.id;
+  const today = new Date();
+  const futureDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 5);
+  const futureStr = day(futureDate);
+  const tx = [{
+    id: 301,
+    created_at: today.toISOString(),
+    date: day(today),
+    type: 'expense',
+    amount: 300,
+    category: 'food',
+    title: 'Dinner',
+    emoji: '🍜',
+    currency: '₹',
+    time: '20:00',
+  }];
+  put(id, ledgerKey(id), JSON.stringify(tx));
+
+  const scheduled = await request(account, 'expenses/allowance', {
+    monthlyAllowance: 2000,
+    currency: '£',
+    effectiveDate: futureStr,
+  });
+  assert.equal(scheduled.user.monthlyAllowance, 1000);
+  assert.equal(scheduled.user.currency, '£');
+  assert.equal(scheduled.cycle.due, false);
+  assert.deepEqual(scheduled.cycle.scheduled, { allowance: 200000, effectiveDate: futureStr });
+  assert.equal(summary(id).remaining, 700);
+
+  // Simulate effective date arrival via DB update to today
+  db.prepare('UPDATE pending_allowance_changes SET effective_date=? WHERE user_id=?').run(day(today), id);
+  const dueState = rolloverState(id);
+  assert.equal(dueState.due, true);
+  assert.equal(dueState.reason, 'allowance');
+  assert.equal(dueState.closing, 70000);
+  assert.equal(dueState.allowance, 200000);
+
+  const resolved = await request(account, 'expenses/rollover', {
+    anchor: dueState.anchor,
+    boundary: dueState.boundary,
+    closing: dueState.closing,
+    allowance: dueState.allowance,
+    choice: 'credit',
+  });
+  assert.equal(resolved.due, false);
+  assert.equal(resolved.decision.opening, 300000);
+  assert.equal(summary(id).remaining, 2700);
+  assert.equal(summary(id).spent, 300);
+  assert.deepEqual(entries(id), tx);
+  assert.equal((await request(account, 'auth/me')).monthlyAllowance, 2000);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM pending_allowance_changes WHERE user_id=?').get(id).n, 0);
 });

@@ -655,14 +655,11 @@ export function buildUserFinancialContext(
     elapsedDays = Math.max(1, now.getDate());
   }
 
-  const income = allEntries
-    .filter((t) => t.type === 'income' && t.category !== 'parents' && t.date.startsWith(sum.month))
-    .reduce((acc, t) => acc + t.amount, 0);
-
+  const income = Math.round((sum.remaining + sum.spent - sum.allowance) * 100) / 100;
   const totalBudget = Math.max(0, sum.allowance + income);
   const budgetPctUsed =
     totalBudget > 0 ? Math.round((sum.spent / totalBudget) * 1000) / 10 : sum.spent > 0 ? 100 : 0;
-  const safeSpendDaily = Math.max(0, Math.round((sum.remaining / remainingDays) * 100) / 100);
+  const safeSpendDaily = Math.max(0, Math.floor(sum.remaining / remainingDays));
   const dailyBurnAvg = sum.spent / elapsedDays;
   const projectedMonthEndSpend =
     Math.round((sum.spent + dailyBurnAvg * Math.max(0, remainingDays - 1)) * 100) / 100;
@@ -744,9 +741,9 @@ export function buildUserFinancialContext(
   }));
 
   // Gamification
-  const xpObj = parseKvJson<{ totalXp?: number }>(userId, `breadbuddy_xp_${userId}`, {});
+  const xpObj = parseKvJson<{ totalXp?: number; level?: number; currentLevelXp?: number; xp?: number }>(userId, `breadbuddy_xp_${userId}`, {});
   const levelRaw = kvGet(userId, `breadbuddy_level_${userId}`)?.value;
-  const level = Math.max(1, Number.parseInt(levelRaw || '1', 10) || 1);
+  const level = Math.max(1, Number(xpObj.level) || Number.parseInt(levelRaw || '1', 10) || 1);
   const streakObj = parseKvJson<{ currentStreak?: number; longestStreak?: number }>(
     userId,
     `breadbuddy_streak_${userId}`,
@@ -761,18 +758,9 @@ export function buildUserFinancialContext(
     ? achievements.filter((a) => a && a.unlocked).length
     : 0;
 
-  // Simple deterministic financial health score (0-100)
-  let health = 70;
-  if (totalBudget > 0) {
-    if (budgetPctUsed <= 50) health += 15;
-    else if (budgetPctUsed <= 80) health += 5;
-    else if (budgetPctUsed <= 100) health -= 10;
-    else health -= 25;
-  }
-  if (totalGoalSaved > 0) health += 10;
-  if ((streakObj.currentStreak ?? 0) >= 3) health += 5;
-  if (sum.remaining < 0) health -= 15;
-  const financialHealthScore = Math.max(10, Math.min(100, Math.round(health)));
+  const financialHealthScore = sum.allowance > 0
+    ? Math.max(0, Math.min(100, Math.round(100 - 100 * sum.spent / sum.allowance)))
+    : 0;
 
   const hardshipSignals =
     (totalBudget > 0 && sum.remaining <= 0) ||
@@ -830,6 +818,7 @@ export function buildUserFinancialContext(
     streakDays: streakObj.currentStreak ?? 0,
     longestStreak: streakObj.longestStreak ?? 0,
     level,
+    currentLevelXp: Number(xpObj.currentLevelXp ?? xpObj.xp) || 0,
     totalXp: xpObj.totalXp ?? 0,
     achievementsUnlocked,
     transactionCount: allEntries.length,
@@ -837,21 +826,17 @@ export function buildUserFinancialContext(
     hardshipSignals,
   };
 
-  // Deterministic fingerprint for ambient cache invalidation
-  const fpSource = JSON.stringify({
-    month: behavior.month,
-    allowance: behavior.allowance,
-    spent: behavior.spent,
-    remaining: behavior.remaining,
-    txCount: behavior.transactionCount,
-    latestTx: recentTransactions[0]?.id ?? null,
-    goals: goalsSummary.map((g) => [g.id, g.current, g.target]),
-    subs: activeSubs.map((s) => [s.id, s.amount, s.nextDueDate]),
-    streak: behavior.streakDays,
-    level: behavior.level,
-    today: todayStr,
-  });
-  const dataFingerprint = createHash('sha256').update(fpSource).digest('hex').slice(0, 16);
+  // Domain revisions are independent of wall time, XP and record serialization order.
+  const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const domains = {
+    budget: hash([sum.currency, sum.allowance, sum.remaining, sum.spent,
+      cycleStart ? budgetWindow(cycleStart, now).start : sum.month]),
+    ledger: hash(allEntries.map(t => [t.id,t.date,t.type,t.amount,t.category,t.title,t.created_at]).sort()),
+    goals: hash(activeGoals.map(g => [g.id,g.title,g.current_amount,g.target_amount,g.target_date]).sort()),
+    bills: hash(activeSubs.map(s => [s.id,s.name,s.amount,s.frequency,s.nextDueDate]).sort()),
+    profile: hash([firstName,profileData.primaryGoal]),
+  };
+  const dataFingerprint = hash(domains);
 
   const activeSubscriptions = activeSubs.slice(0, 12).map((s) => ({
     id: s.id,
@@ -877,6 +862,7 @@ export function buildUserFinancialContext(
     recentTransactions,
     activeSubscriptions,
     memories,
+    domains,
     dataFingerprint,
   };
 }
@@ -953,6 +939,9 @@ export function formatFinancialContextForPrompt(ctx: UserFinancialContext): stri
 - Last 7d spend: ${cur}${b.recent7dSpend.toFixed(2)} vs prior 7d: ${cur}${b.prev7dSpend.toFixed(2)} (${b.spendTrendPct >= 0 ? '+' : ''}${b.spendTrendPct}%)
 - Weekend daily avg: ${cur}${b.weekendAvgSpend.toFixed(2)} vs Weekday avg: ${cur}${b.weekdayAvgSpend.toFixed(2)} (${b.weekendSpikeRatio}x)
 - Active subscriptions: ${b.activeSubscriptionsCount} (~${cur}${b.monthlySubscriptionsTotal.toFixed(2)}/mo)
+- Level ranks by minimum level: 1 Bread Beginner, 5 Dough Explorer, 10 Toast Tactician, 20 Crust Commander, 35 Bakery Boss, 50 Bread Legend.
+- Streak ranks by minimum consecutive days: 3 Spark, 7 On Fire, 14 Unstoppable, 30 Iron Will, 100 Century Legend.
+- Current level progress: ${b.currentLevelXp ?? 0}/${b.level * 100} XP. Next level needs ${Math.max(0,b.level * 100 - (b.currentLevelXp ?? 0))} more XP. Distinguish next level from next rank.
 - Gamification: Level ${b.level} (${b.totalXp} XP), Streak ${b.streakDays}d (best ${b.longestStreak}d), ${b.achievementsUnlocked} achievements, Health Score ${b.financialHealthScore}/100
 
 TOP SPENDING CATEGORIES:
